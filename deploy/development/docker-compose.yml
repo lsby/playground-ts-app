@@ -19,7 +19,7 @@ services:
         - CMD
         - node
         - -e
-        - fetch('http://127.0.0.1:' + process.env.APP_PORT + '/api/system/health', { signal: AbortSignal.timeout(4000) }).then((response)=>{if(!response.ok)process.exit(1)}).catch(()=>process.exit(1))
+        - "fetch('http://127.0.0.1:' + process.env.APP_PORT + '/api/system/health', { signal: AbortSignal.timeout(4000) }).then((response)=>{if(!response.ok)process.exit(1)}).catch(()=>process.exit(1))"
       interval: 30s
       timeout: 5s
       retries: 3
