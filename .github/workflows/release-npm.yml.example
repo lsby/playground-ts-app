@@ -8,7 +8,7 @@
 #    - Organization or user: <GitHub 用户名或组织名>
 #    - Repository: <仓库名>
 #    - Workflow filename: release-npm.yml (仅填文件名，不要带 .github/workflows/ 前缀)
-#    - Environment name: npm-release (与下方 environment 字段保持一致；若不使用可删除下方 environment 行并在 npm 后台留空)
+#    - Environment name: 留空即可 (如需通过 GitHub Environment 审批保护，可自行在 job 下添加 environment 字段并保持一致)
 # 5. 安全选项：在 npm 后台勾选 "Allow npm publish" 可实现全自动发布；
 #    若希望发布前二次人工 2FA 确认，可不勾选该项，并将下方 scripts/public/release-npm.ts 中的
 #    `npm publish` 改为 `npm stage publish`
@@ -30,7 +30,6 @@ permissions:
 jobs:
   release-npm:
     runs-on: ubuntu-latest
-    environment: npm-release
     steps:
       - uses: actions/checkout@v4
 
