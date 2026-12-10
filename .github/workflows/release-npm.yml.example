@@ -1,0 +1,74 @@
+# 发布 NPM 包示例工作流 (OIDC Trusted Publishing，无需长期 NPM_TOKEN)
+#
+# 启用前准备：
+# 1. 将本文件复制或重命名为 .github/workflows/release-npm.yml
+# 2. 修改 package.json：移除 "private": true，并确保 repository.url 与当前 GitHub 仓库大小写完全一致
+# 3. 若首次发布该包，需先在本地通过交互式 2FA 手动执行一次 npm publish，包名在 npm 上存在后才能配置 Trusted Publisher
+# 4. 在 npmjs.com 包设置 -> Trusted Publisher -> GitHub Actions 中配置：
+#    - Organization or user: <GitHub 用户名或组织名>
+#    - Repository: <仓库名>
+#    - Workflow filename: release-npm.yml (仅填文件名，不要带 .github/workflows/ 前缀)
+#    - Environment name: npm-release (与下方 environment 字段保持一致；若不使用可删除下方 environment 行并在 npm 后台留空)
+# 5. 安全选项：在 npm 后台勾选 "Allow npm publish" 可实现全自动发布；
+#    若希望发布前二次人工 2FA 确认，可不勾选该项，并将下方 scripts/public/release-npm.ts 中的
+#    `npm publish` 改为 `npm stage publish`
+# 6. 若 .env/.env.production.web 启用了 CONFIG_ENCRYPTION=true，请先运行 `npm run task -- setup:github-config-key`
+#    配置仓库 Secret PROJECT_CONFIG_KEY_FILE
+
+name: 发布 NPM 包
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  release-npm:
+    runs-on: ubuntu-latest
+    environment: npm-release
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.5.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # OIDC Trusted Publishing 要求 npm >= 11.5.1 (staged publishing 要求 >= 11.15.0)
+      - name: 升级 npm 到最新版本
+        run: npm install -g npm@latest
+
+      - name: 写入项目配置密钥
+        env:
+          PROJECT_CONFIG_KEY_FILE: ${{ secrets.PROJECT_CONFIG_KEY_FILE }}
+        run: |
+          if grep -Eq '^CONFIG_ENCRYPTION[[:space:]]*=[[:space:]]*true[[:space:]]*$' .env/.env.production.web && [ -z "$PROJECT_CONFIG_KEY_FILE" ]; then
+            echo "加密环境文件缺少仓库 Secret PROJECT_CONFIG_KEY_FILE" && exit 1
+          fi
+          if [ -n "$PROJECT_CONFIG_KEY_FILE" ]; then
+            printf '%s\n' "$PROJECT_CONFIG_KEY_FILE" > .project-config.key
+          fi
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 准备 Web 生产数据库
+        run: |
+          mkdir -p db
+          touch db/prod-web.db
+
+      - name: 构建并发布到 NPM
+        run: npm run task -- public:npm
+
+      - name: 清理项目配置密钥
+        if: always()
+        run: rm -f -- .project-config.key
