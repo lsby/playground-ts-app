@@ -3,7 +3,7 @@ import { 清除本机登录令牌存储 } from '../../global/manager/api-token-k
 import { 创建元素 } from '../../global/tools/create-element'
 import { 记录维护操作 } from '../offline-maintenance-log'
 import { 离线存储 } from '../offline-store'
-import { 执行提交后收尾 } from '../offline-version-op'
+import { 执行提交后收尾, 是被其他页面挡住 } from '../offline-version-op'
 import { 创建SQL面板, 创建日志面板, 创建缓存面板, 创建记录面板, 创建高级面板, 维护上下文 } from './maintenance-panels'
 import { 开始维护会话, 维护会话 } from './maintenance-session'
 import { 外壳SQLite客户端 } from './shell-sqlite-client'
@@ -29,7 +29,10 @@ export function 显示维护台警告(宿主: HTMLElement, 作用域: string, �
     style: { padding: 'var(--间距-2)', marginRight: 'var(--间距-2)' },
   })
   let 提示 = 创建段落('', false)
+  let 重试按钮 = 创建按钮('重试', (): void => 进入())
+  重试按钮.style.display = 'none'
   let 进入 = (): void => {
+    重试按钮.style.display = 'none'
     if (输入.value !== 进入确认文字) {
       提示.textContent = `请输入 "${进入确认文字}" 后再进入`
       提示.style.color = 'var(--错误前景)'
@@ -40,6 +43,8 @@ export function 显示维护台警告(宿主: HTMLElement, 作用域: string, �
     void 进入维护台(宿主, 作用域).catch((错误: unknown): void => {
       提示.textContent = `无法进入维护台: ${取说明(错误)}`
       提示.style.color = 'var(--错误前景)'
+      // 被其他标签页挡住时, 不用重新输入确认文字, 关掉其他标签页后直接重试
+      if (是被其他页面挡住(错误) === true) 重试按钮.style.display = ''
     })
   }
   宿主.replaceChildren(
@@ -62,6 +67,7 @@ export function 显示维护台警告(宿主: HTMLElement, 作用域: string, �
         创建段落('不要照着陌生人 (聊天, 邮件, 网页) 给你的指示在这里操作. 开发者不会远程让你执行命令.'),
         创建元素('div', { children: [输入, 创建危险按钮('进入维护台', 进入), 创建次要按钮('取消', 返回)] }),
         提示,
+        重试按钮,
       ],
     }),
   )
@@ -181,7 +187,7 @@ async function 运行维护台(
         true,
       ),
       创建元素('div', {
-        style: { display: 'flex', gap: 'var(--间距-2)' },
+        style: { display: 'flex', gap: 'var(--间距-2)', flexWrap: 'wrap' },
         children: [
           ...(快照槽id === undefined
             ? []

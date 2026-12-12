@@ -119,6 +119,37 @@ export async function 广播升级频道消息(引擎: 离线测试引擎, 消�
 }
 
 /** 当前被持有的共享运行锁数 (整个源范围内, 即所有业务标签页) */
+/**
+ * 像升级页那样在探针页申请运行锁的 exclusive 模式 (不等待取得). 页面放锁后重新排队会排在它后面,
+ * 共享锁数保持为 0, 避免页面在没有独占请求时立刻重新取得锁、轮询错过放锁瞬间
+ */
+export async function 探针申请独占运行锁(引擎: 离线测试引擎): Promise<void> {
+  await 在页面求值(
+    引擎,
+    `(_元素, 锁名) => {
+      void navigator.locks.request(锁名, { mode: 'exclusive' }, () => new Promise((完成) => { window.__探针独占释放 = 完成 }))
+      return true
+    }`,
+    z.literal(true),
+    运行锁名,
+  )
+}
+
+/** 放掉 探针申请独占运行锁 取得的独占锁 */
+export async function 探针释放独占运行锁(引擎: 离线测试引擎): Promise<void> {
+  await 在页面求值(
+    引擎,
+    `() => {
+      let 释放 = window.__探针独占释放
+      if (typeof 释放 !== 'function') throw new Error('探针没有持有独占运行锁')
+      释放()
+      window.__探针独占释放 = undefined
+      return true
+    }`,
+    z.literal(true),
+  )
+}
+
 export async function 读取共享运行锁数(引擎: 离线测试引擎): Promise<number> {
   return await 在页面求值(
     引擎,

@@ -39,12 +39,13 @@ export type 升级结果 =
   | { 结果: '成功' }
   | { 结果: '被占用' }
   | { 结果: '拒绝'; 说明: string }
-  | { 结果: '失败'; 类型: 升级失败类型; 说明: string }
+  | { 结果: '失败'; 类型: 升级失败类型; 说明: string; 被其他页面挡住?: true }
 
 class 升级流程错误 extends Error {
   public constructor(
     public readonly 类型: 升级失败类型,
     message: string,
+    public readonly 被其他页面挡住: boolean = false,
   ) {
     super(message)
   }
@@ -102,6 +103,7 @@ async function 下载阶段(上下文: 流程上下文, 日志: 升级日志): P
     case '状态':
     case '安装完成':
     case '已处理':
+    case '无响应页面':
       throw new 升级流程错误('临时性', '启动器返回了意外的响应')
   }
   await 推进阶段上下文已下载(上下文, 日志.id)
@@ -212,13 +214,19 @@ async function 独占并校验(上下文: 流程上下文, 日志id: string): Pr
   try {
     await 独占运行锁并执行(上下文.频道, 日志id, (): Promise<void> => 校验并提交(上下文, 日志id))
   } catch (错误) {
-    if (错误 instanceof 独占运行锁超时错误) throw new 升级流程错误('临时性', 错误.message)
+    if (错误 instanceof 独占运行锁超时错误) throw new 升级流程错误('临时性', 错误.message, true)
     throw 错误
   }
 }
 
 function 转为失败结果(错误: unknown): Extract<升级结果, { 结果: '失败' }> {
-  if (错误 instanceof 升级流程错误) return { 结果: '失败', 类型: 错误.类型, 说明: 错误.message }
+  if (错误 instanceof 升级流程错误)
+    return {
+      结果: '失败',
+      类型: 错误.类型,
+      说明: 错误.message,
+      ...(错误.被其他页面挡住 ? { 被其他页面挡住: true as const } : {}),
+    }
   // 未预期的异常 (IndexedDB 失败等) 重试可能恢复, 按临时性处理
   return { 结果: '失败', 类型: '临时性', 说明: 错误 instanceof Error ? 错误.message : String(错误) }
 }

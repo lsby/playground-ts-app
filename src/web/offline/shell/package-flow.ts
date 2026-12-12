@@ -31,6 +31,7 @@ import {
   持有版本操作锁,
   版本操作被占用提示,
   独占运行锁并执行,
+  独占运行锁超时错误,
 } from '../offline-version-op'
 import { 检查剩余空间 } from './backup-flow'
 
@@ -222,7 +223,7 @@ async function 写入缓存(
 export type 安装包安装结果 =
   | { 结果: '成功'; 说明: string }
   | { 结果: '被占用'; 说明: string }
-  | { 结果: '失败'; 说明: string }
+  | { 结果: '失败'; 说明: string; 被其他页面挡住?: true }
 
 export async function 安装安装包(
   预检: 安装包预检结果,
@@ -284,7 +285,11 @@ export async function 安装安装包(
       } catch (错误) {
         if (需要独占 === true) 广播操作取消(频道, 操作id, undefined, 取说明(错误))
         await 记录维护操作(存储, 安装包操作名, `${摘要}: ${取说明(错误)}`, false)
-        return { 结果: '失败', 说明: 取说明(错误) }
+        return {
+          结果: '失败',
+          说明: 取说明(错误),
+          ...(错误 instanceof 独占运行锁超时错误 ? { 被其他页面挡住: true as const } : {}),
+        }
       }
     })
     if (锁结果.被占用 === true) return { 结果: '被占用', 说明: 版本操作被占用提示 }

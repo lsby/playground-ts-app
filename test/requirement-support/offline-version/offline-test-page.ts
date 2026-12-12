@@ -197,37 +197,45 @@ export function 解析地址中的版本(地址: string): string | undefined {
   return /\/v\/(\d+\.\d+\.\d+)\//u.exec(地址)?.[1]
 }
 
+/**
+ * 在页面里写入一次性意图 (只写 sessionStorage, 不跳转). 调用前一步常常还在跳转 (例如进入当前版本后又被登录检查转到登录页),
+ * 遇到 "执行环境销毁" 时稍后重试; 写入的意图每次相同, 重复写入没有副作用.
+ * 跳转由测试进程发起, 不在页面脚本里 setTimeout 跳转: 否则跳转可能在求值结果返回前开始, 被误判为失败而重试,
+ * 重试会打断已经开始的升级或回退
+ */
+async function 写入意图(引擎: 离线测试引擎, 键: string, 值: unknown): Promise<void> {
+  for (let 次数 = 1; ; 次数++) {
+    try {
+      await 在页面求值(
+        引擎,
+        `(_元素, 参数) => { sessionStorage.setItem(参数.键, JSON.stringify(参数.值)); return true }`,
+        z.literal(true),
+        { 键, 值 },
+      )
+      return
+    } catch (错误) {
+      let 是跳转途中 = 错误 instanceof Error && 错误.message.includes('Execution context was destroyed')
+      if (是跳转途中 === false || 次数 >= 5) throw 错误
+      await new Promise<void>((完成): void => void setTimeout(完成, 500))
+    }
+  }
+}
+
 /** 写入升级意图并跳转到升级页 (与 离线管理器.升级 一致) */
 export async function 发起升级(引擎: 离线测试引擎, 站点根: string, 目标版本: string, 空数据库: boolean): Promise<void> {
-  await 在页面求值(
-    引擎,
-    `(_元素, 参数) => {
-      sessionStorage.setItem(参数.键, JSON.stringify({ to: 参数.版本, empty: 参数.空, at: Date.now() }))
-      let 地址 = new URL('upgrade.html', 参数.根)
-      地址.searchParams.set('to', 参数.版本)
-      地址.searchParams.set('empty', 参数.空 ? '1' : '0')
-      setTimeout(() => location.assign(地址), 0)
-      return true
-    }`,
-    z.literal(true),
-    { 键: 升级意图存储键, 版本: 目标版本, 空: 空数据库, 根: 站点根 },
-  )
+  await 写入意图(引擎, 升级意图存储键, { to: 目标版本, empty: 空数据库, at: Date.now() })
+  let 地址 = new URL('upgrade.html', 站点根)
+  地址.searchParams.set('to', 目标版本)
+  地址.searchParams.set('empty', 空数据库 === true ? '1' : '0')
+  await 引擎.导航(地址.href, { waitUntil: 'domcontentloaded' })
 }
 
 /** 写入回退意图并跳转到恢复页 (与 离线管理器.回退 一致) */
 export async function 发起回退(引擎: 离线测试引擎, 站点根: string, 槽id: string): Promise<void> {
-  await 在页面求值(
-    引擎,
-    `(_元素, 参数) => {
-      sessionStorage.setItem(参数.键, JSON.stringify({ slotId: 参数.槽, at: Date.now() }))
-      let 地址 = new URL('recovery.html', 参数.根)
-      地址.searchParams.set('rollback', 参数.槽)
-      setTimeout(() => location.assign(地址), 0)
-      return true
-    }`,
-    z.literal(true),
-    { 键: 回退意图存储键, 槽: 槽id, 根: 站点根 },
-  )
+  await 写入意图(引擎, 回退意图存储键, { slotId: 槽id, at: Date.now() })
+  let 地址 = new URL('recovery.html', 站点根)
+  地址.searchParams.set('rollback', 槽id)
+  await 引擎.导航(地址.href, { waitUntil: 'domcontentloaded' })
 }
 
 /** 打开一个同源弹窗 (第二个标签页). 弹窗在主页面跳转后仍然存活, 之后用同名 window.open('', 名称) 取回句柄 */
@@ -367,4 +375,126 @@ export function 筛选版本缓存(缓存名们: string[], 版本?: string): str
     'u',
   )
   return 缓存名们.filter((名): boolean => 模式.test(名)).sort()
+}
+
+export type 按钮排版 = {
+  按钮数: number
+  最高: number
+  最矮: number
+  换行的按钮们: string[]
+  页面横向溢出: boolean
+  有表格需要横向滚动: boolean
+}
+
+/** 外壳页 (恢复页, 升级页) 上所有按钮的排版: 单行文字的按钮高度应一致; 文字被挤成多行时按钮会变高, 或文字行数大于 1 */
+export async function 读取按钮排版(引擎: 离线测试引擎): Promise<按钮排版> {
+  return await 在页面求值(
+    引擎,
+    `() => {
+      let 按钮们 = [...document.querySelectorAll('main button')].filter((按钮) => 按钮.getBoundingClientRect().height > 0)
+      let 换行的按钮们 = []
+      let 高度们 = []
+      for (let 按钮 of 按钮们) {
+        高度们.push(Math.round(按钮.getBoundingClientRect().height))
+        let 范围 = document.createRange()
+        范围.selectNodeContents(按钮)
+        // 文字占的行数: 范围的矩形里不同的 top 数量
+        let 行们 = new Set([...范围.getClientRects()].map((矩形) => Math.round(矩形.top)))
+        if (行们.size > 1) 换行的按钮们.push(按钮.textContent)
+      }
+      return {
+        按钮数: 按钮们.length,
+        最高: Math.max(0, ...高度们),
+        最矮: Math.min(...高度们),
+        换行的按钮们,
+        页面横向溢出: document.documentElement.scrollWidth > window.innerWidth + 1,
+        有表格需要横向滚动: [...document.querySelectorAll('main table')].some((表格) => 表格.parentElement.scrollWidth > 表格.parentElement.clientWidth + 1),
+      }
+    }`,
+    z
+      .object({
+        按钮数: z.number(),
+        最高: z.number(),
+        最矮: z.number(),
+        换行的按钮们: z.array(z.string()),
+        页面横向溢出: z.boolean(),
+        有表格需要横向滚动: z.boolean(),
+      })
+      .strict(),
+  )
+}
+
+let 卡住页面文件名 = 'frozen.txt'
+
+/**
+ * 在某个版本的缓存里放一个纯文本文件 (不是 HTML, 启动器不会给它注入运行锁引导脚本), 地址形如 v/<版本>/frozen.txt.
+ * 用它当作 "没有引导脚本, 收不到广播和探测" 的业务窗口; 放入 (放入=true) 和移除 (放入=false) 都用这个函数
+ */
+export async function 设置卡住页面文件(引擎: 离线测试引擎, 站点根: string, 版本: string, 放入: boolean): Promise<void> {
+  await 在页面求值(
+    引擎,
+    `async (_元素, 参数) => {
+      let 库 = await new Promise((完成, 失败) => {
+        let 请求 = indexedDB.open(参数.库名)
+        请求.onsuccess = () => 完成(请求.result)
+        请求.onerror = () => 失败(请求.error)
+      })
+      let 登记 = await new Promise((完成, 失败) => {
+        let 取 = 库.transaction('versions', 'readonly').objectStore('versions').get(参数.版本)
+        取.onsuccess = () => 完成(取.result)
+        取.onerror = () => 失败(取.error)
+      })
+      库.close()
+      let 缓存 = await caches.open(登记.cacheName)
+      let 地址 = new URL('v/' + 参数.版本 + '/' + 参数.文件名, 参数.根).href
+      if (参数.放入) await 缓存.put(地址, new Response('frozen', { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' } }))
+      else await 缓存.delete(地址)
+      return true
+    }`,
+    z.literal(true),
+    { 库名: `${项目标识}-offline`, 版本, 根: 站点根, 文件名: 卡住页面文件名, 放入 },
+  )
+}
+
+/**
+ * 打开一个窗口地址在业务版本目录下 (启动器认作业务页面) 但没有运行锁引导脚本的弹窗, 并让它持有运行锁:
+ * 收不到 "请退出" 也不回复启动器的探测, 模拟被 iOS 冻结的后台页面. 需要先 设置卡住页面文件
+ */
+export async function 打开卡住的业务页面弹窗(
+  引擎: 离线测试引擎,
+  名称: string,
+  站点根: string,
+  版本: string,
+): Promise<void> {
+  await 打开弹窗(引擎, 名称, new URL(`v/${版本}/${卡住页面文件名}`, 站点根).href)
+  await 引擎.断言
+    .poll(
+      async (): Promise<boolean> =>
+        (await 弹窗求值(
+          引擎,
+          名称,
+          `() => document.readyState === 'complete' && location.pathname.endsWith('/${卡住页面文件名}')`,
+          z.boolean(),
+        )) === true,
+      { timeout: 20000, message: `弹窗 ${名称} 没有加载完成` },
+    )
+    .toBe(true)
+  await 弹窗求值(
+    引擎,
+    名称,
+    `() => { navigator.locks.request(${JSON.stringify(运行锁名)}, { mode: 'shared' }, () => new Promise(() => {})); return true }`,
+    z.boolean(),
+  )
+}
+
+/** 把页面里所有超宽的表格滚到最右边 (手机宽度下看操作列) */
+export async function 把表格滚到最右(引擎: 离线测试引擎): Promise<void> {
+  await 在页面求值(
+    引擎,
+    `() => {
+      for (let 表格 of document.querySelectorAll('main table')) 表格.parentElement.scrollLeft = 表格.parentElement.scrollWidth
+      return true
+    }`,
+    z.literal(true),
+  )
 }

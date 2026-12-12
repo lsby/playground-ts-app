@@ -3,7 +3,7 @@ import { 升级阶段 } from '../../../model/offline-version/offline-version'
 import { 创建元素 } from '../../global/tools/create-element'
 import { 格式化文件大小 } from '../../global/tools/format-file-size'
 import { 升级意图存储键, 升级意图模式, 安装进度模式, 安装进度频道名 } from '../offline-protocol'
-import { 创建按钮, 创建段落, 创建页面容器 } from './shell-ui'
+import { 创建按钮, 创建次要按钮, 创建段落, 创建页面容器 } from './shell-ui'
 import { 升级参数, 升级结果, 运行升级 } from './upgrade-flow'
 
 // 升级页 (外壳页面, 不依赖任何业务版本). 由业务页面通过 离线管理器.升级 跳转而来, 地址参数: to=<版本>&empty=<0|1>.
@@ -76,6 +76,15 @@ function 显示结果(结果: 升级结果, 参数: 升级参数): void {
   }
   switch (结果.类型) {
     case '临时性':
+      if (结果.被其他页面挡住 === true) {
+        // 重试 = 与 "用空数据库升级" 一样由本页重新写入一次性意图再重载: 意图只能由本页在用户点击后写入, 外部链接触发不了. 已下载的版本已保留, 不会重新下载
+        显示状态(`升级没有完成: ${结果.说明}`, true)
+        操作区.replaceChildren(
+          创建按钮('重试', () => 重新发起(参数)),
+          创建次要按钮('返回应用', 回到应用),
+        )
+        return
+      }
       显示状态(`升级没有完成: ${结果.说明}\n请关掉所有页面、重启浏览器后重试. 当前版本和数据没有受到影响.`, true)
       操作区.replaceChildren(创建按钮('返回应用', 回到应用))
       return
