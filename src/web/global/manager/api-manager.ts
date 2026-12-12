@@ -1,6 +1,5 @@
 import { web请求 } from '@lsby/ts-http-extend'
 import { z } from 'zod'
-import { 项目标识 } from '../../../app/meta-info'
 import { 获得环境变量 } from '../../../global/env/env'
 import { JSON对象模式 } from '../../../model/data/json-value'
 import { 已审阅的any } from '../../../tools/types'
@@ -9,6 +8,9 @@ import { 错误提示 } from '../manager/toast-manager'
 import { 是中止错误, 等待可取消任务 } from '../tools/abort'
 import { 脱敏请求头, 获得请求体摘要, 获得错误摘要 } from './api-log'
 import { 是标准接口响应, 解析接口响应 } from './api-response'
+import { 登录令牌存储键 } from './api-token-key'
+
+export { 登录令牌存储键 } from './api-token-key'
 export type API请求选项 = { 信号?: AbortSignal }
 
 export type 取接口<
@@ -48,17 +50,25 @@ type GET查询参数组<接口路径 extends 所有GET文本路径> = [取QUERY�
   ? []
   : [参数: 取QUERY输入<取接口<接口路径>>]
 export class API管理器类 {
-  private 本地存储名称 = `${项目标识}-api-token`
+  private 本地存储名称 = 登录令牌存储键
   private token: string | null = null
+  // 离线版本框架在令牌被使用前需要完成的检查 (例如切换版本后清除令牌), 请求读取令牌前先等待它们
+  private 启动前置任务: Promise<void> = Promise.resolve()
   public constructor() {
     let storedToken = localStorage.getItem(this.本地存储名称)
     if (storedToken !== null) this.token = storedToken
   }
 
-  public 设置token(token: string): Promise<void> {
+  /** 添加一个必须在任何接口请求读取令牌前完成的任务. 任务失败会让之后的请求同样失败 */
+  public 添加启动前置任务(任务: Promise<void>): void {
+    this.启动前置任务 = Promise.all([this.启动前置任务, 任务]).then((): void => undefined)
+  }
+
+  public async 设置token(token: string): Promise<void> {
+    // 启动前置任务可能会清除令牌 (离线版本切换后), 必须先等它完成, 否则会清掉刚登录得到的新令牌
+    await this.启动前置任务
     this.token = token
     localStorage.setItem(this.本地存储名称, token)
-    return Promise.resolve()
   }
   public 清除token(): Promise<void> {
     this.token = null
@@ -82,9 +92,10 @@ export class API管理器类 {
     let 查询字符串 = 查询参数 === undefined ? '' : new URLSearchParams(查询参数 as 已审阅的any).toString()
     let 完整路径 = 查询字符串 === '' ? 接口路径 : `${接口路径}?${查询字符串}`
     let 头: Record<string, string> = {}
-    if (this.token !== null) 头['authorization'] = 'Bearer ' + this.token
 
     try {
+      await this.启动前置任务
+      if (this.token !== null) 头['authorization'] = 'Bearer ' + this.token
       if (获得环境变量().BUILD_TARGET === 'pure-frontend') {
         let { 使用纯前端数据库锁, 请求纯前端Worker响应 } = await import('./pure-frontend-client')
         let 响应 = await 使用纯前端数据库锁(() =>
@@ -139,15 +150,7 @@ export class API管理器类 {
     return (await this.通用请求并处理错误(
       接口路径,
       async () =>
-        (await this.请求postJson(
-          接口路径,
-          参数,
-          请求选项或ws输出回调,
-          ws连接回调,
-          ws关闭回调,
-          ws错误回调,
-          附加请求选项,
-        )) as 已审阅的any,
+        await this.请求postJson(接口路径, 参数, 请求选项或ws输出回调, ws连接回调, ws关闭回调, ws错误回调, 附加请求选项),
     )) as 已审阅的any
   }
 
@@ -180,7 +183,7 @@ export class API管理器类 {
   ): Promise<取http正确输出数据<取接口<P>>> {
     return (await this.通用请求并处理错误(
       路径,
-      async () => (await this.请求form(路径, formData, ws输出回调, ws连接回调, ws关闭回调, ws错误回调)) as 已审阅的any,
+      async () => await this.请求form(路径, formData, ws输出回调, ws连接回调, ws关闭回调, ws错误回调),
     )) as 已审阅的any
   }
 
@@ -212,6 +215,7 @@ export class API管理器类 {
   ): Promise<object | { status: 'unexpected'; data: string }> {
     let 请求结果: string | null = null
     try {
+      await this.启动前置任务
       if (this.token !== null) {
         头['authorization'] = 'Bearer ' + this.token
       }

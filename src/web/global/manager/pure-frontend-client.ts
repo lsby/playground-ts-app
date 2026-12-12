@@ -1,4 +1,5 @@
 import { 项目标识 } from '../../../app/meta-info'
+import { 纯前端数据库锁名 } from '../../offline/offline-protocol'
 import { 脱敏请求头, 获得请求体摘要 } from './api-log'
 import { 解析接口响应 } from './api-response'
 
@@ -7,6 +8,7 @@ export type 纯前端Worker请求 =
   | { path: string; headers: Record<string, string>; method: string; body: string }
   | { command: 'reset-admin-password'; password: string }
   | { command: 'reset-database' }
+  | { command: 'verify-ready' }
 
 type 纯前端Worker命令 = Extract<纯前端Worker请求, { command: string }>
 
@@ -16,7 +18,9 @@ let 纯前端等待请求 = new Map<
   number,
   { resolve: (value: 纯前端Worker响应) => void; reject: (reason: unknown) => void }
 >()
-let 纯前端数据库锁名称 = `${项目标识}-pure-frontend-database`
+let 纯前端数据库锁名称 = 纯前端数据库锁名
+// 升级独占期间冻结: 新的本地接口调用直接拒绝, 不再排队拿数据库锁
+let 已冻结 = false
 
 function 获得纯前端Worker(): Worker {
   if (纯前端Worker === undefined) {
@@ -105,7 +109,24 @@ export function 请求纯前端命令(命令: 纯前端Worker命令): Promise<ob
   return 使用纯前端数据库锁(() => 请求纯前端Worker(命令))
 }
 
+/**
+ * 冻结本地接口: 之后的调用直接拒绝. 然后排队拿一次数据库锁 (等手上的数据库操作做完), 终止 API Worker.
+ * 返回时本页面不再有任何访问本地数据库的上下文
+ */
+export async function 冻结纯前端接口(): Promise<void> {
+  已冻结 = true
+  if ('locks' in navigator === false) return
+  await navigator.locks.request(纯前端数据库锁名称, { mode: 'exclusive' }, (): void => {
+    终止纯前端Worker(new Error('正在升级, 本地数据库暂不可用'))
+  })
+}
+
+export function 解冻纯前端接口(): void {
+  已冻结 = false
+}
+
 export function 使用纯前端数据库锁<T>(任务: () => Promise<T>): Promise<T> {
+  if (已冻结 === true) return Promise.reject(new Error('正在升级, 本地数据库暂不可用, 请稍候'))
   if ('locks' in navigator === false) {
     return Promise.reject(new Error('当前浏览器不支持 Web Locks API，无法安全地在多个页面间使用本地数据库'))
   }
