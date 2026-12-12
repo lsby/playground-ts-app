@@ -199,6 +199,40 @@ export let 框架库表名 = {
 } as const
 export let 框架库键 = { 当前指针: 'current', 升级日志: 'upgrade-journal', 启动器协议: 'launcher-protocol' } as const
 
+/**
+ * 项目标识的确定性短哈希 (cyrb53, 14 位十六进制). 用于槽文件名的项目归属前缀:
+ * 同一 origin 下多个项目共用 indexedDB.databases() 的库列表, 清理时只能凭前缀判断文件是不是本项目的
+ */
+export function 项目短哈希(项目标识: string): string {
+  let h1 = 0xdeadbeef
+  let h2 = 0x41c6ce57
+  for (let i = 0; i < 项目标识.length; i += 1) {
+    let 码 = 项目标识.charCodeAt(i)
+    h1 = Math.imul(h1 ^ 码, 2654435761)
+    h2 = Math.imul(h2 ^ 码, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  let 值 = 4294967296 * (2097151 & h2) + (h1 >>> 0)
+  return 值.toString(16).padStart(14, '0')
+}
+
+/**
+ * 新建槽的文件名: `<项目短哈希>-slot-<uuid 去连字符>.db`, 共 55 字节.
+ * SQLite 的 IndexedDB VFS 限制文件路径最长 64 字节, 所以不能直接带完整项目标识, 只带定长的短哈希
+ */
+export function 生成槽文件名(项目标识: string, 槽id: string): string {
+  return `${项目短哈希(项目标识)}-slot-${槽id.replaceAll('-', '')}.db`
+}
+
+/**
+ * 判断库名是不是本项目命名的槽文件 (清理孤立文件时的唯一依据).
+ * 旧格式 `slot-<uuid>.db` 没有项目归属, 同 origin 的其他项目可能有同样的文件, 这里一律返回 false, 绝不自动清理
+ */
+export function 是本项目槽文件名(项目标识: string, 库名: string): boolean {
+  return 库名.startsWith(`${项目短哈希(项目标识)}-slot-`) && /^[0-9a-f]{14}-slot-[0-9a-f]{32}\.db$/u.test(库名)
+}
+
 export function 框架库名称(项目标识: string): string {
   return `${项目标识}-offline`
 }

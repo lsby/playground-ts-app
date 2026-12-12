@@ -1,5 +1,10 @@
 import { 项目标识 } from '../../../app/meta-info'
-import { 备份文件扩展名, 检查备份迁移兼容, 版本号模式 } from '../../../model/offline-version/offline-version'
+import {
+  备份文件扩展名,
+  检查备份迁移兼容,
+  版本号模式,
+  生成槽文件名,
+} from '../../../model/offline-version/offline-version'
 import { 备份文件名, 编码备份, 解析备份 } from '../offline-backup'
 import { 删除槽数据库 } from '../offline-slot-file'
 import { 离线存储 } from '../offline-store'
@@ -96,8 +101,7 @@ export async function 导入备份(文件内容: ArrayBuffer): Promise<导入结
       if (空间问题 !== undefined) return { 结果: '拒绝', 说明: 空间问题 }
 
       let 槽id = crypto.randomUUID()
-      // 与升级的暂存槽一致: SQLite 的 IndexedDB VFS 限制路径最长 64 字节, 所以只用 uuid, 不带项目标识
-      let 文件名 = `slot-${槽id.replaceAll('-', '')}.db`
+      let 文件名 = 生成槽文件名(项目标识, 槽id)
       try {
         await 数据库.导入(文件名, 数据库字节)
         let 摘要 = await 数据库.读取摘要(文件名)

@@ -94,7 +94,7 @@ async function 执行删除计划(描述: string, 计划: 删除计划, 同时�
   let 孤立数量 = 0
   await 在版本操作锁内(async (): Promise<void> => {
     await 执行删除(存储, 计划)
-    if (同时收走孤立文件 === true) 孤立数量 = await 清理孤立槽文件(存储)
+    if (同时收走孤立文件 === true) 孤立数量 = await 清理孤立槽文件(存储, 项目标识)
   })
   await 记录维护操作(
     存储,

@@ -97,7 +97,7 @@ async function 用探针页取摘要(页面: Page): Promise<现场摘要> {
   let 库 = await 读取框架库(引擎)
   let 槽库们 = await 在页面求值(
     引擎,
-    `async () => (await indexedDB.databases()).map((库) => 库.name ?? '').filter((名) => /^slot-[0-9a-f]{32}\\.db$/.test(名))`,
+    `async () => (await indexedDB.databases()).map((库) => 库.name ?? '').filter((名) => /^[0-9a-f]{14}-slot-[0-9a-f]{32}\\.db$/.test(名))`,
     z.array(z.string()),
   )
   return 摘要现场({ 库, 槽库们: [...槽库们].sort() })
@@ -200,7 +200,7 @@ export async function 运行回收且升级页已关闭(环境: 回收环境): P
       槽库们: (
         await 在页面求值(
           引擎,
-          `async () => (await indexedDB.databases()).map((库) => 库.name ?? '').filter((名) => /^slot-[0-9a-f]{32}\\.db$/.test(名))`,
+          `async () => (await indexedDB.databases()).map((库) => 库.name ?? '').filter((名) => /^[0-9a-f]{14}-slot-[0-9a-f]{32}\\.db$/.test(名))`,
           z.array(z.string()),
         )
       ).sort(),

@@ -1,5 +1,12 @@
 import { Kysely, sql } from 'kysely'
-import { 升级失败类型, 升级日志, 数据库槽, 校验放行阶段 } from '../../model/offline-version/offline-version'
+import { 项目标识 } from '../../app/meta-info'
+import {
+  升级失败类型,
+  升级日志,
+  数据库槽,
+  校验放行阶段,
+  生成槽文件名,
+} from '../../model/offline-version/offline-version'
 import { DB } from '../../types/db'
 import { 从路径解析版本 } from '../offline/offline-protocol'
 import { 删除槽数据库 } from '../offline/offline-slot-file'
@@ -40,8 +47,8 @@ async function 创建暂存槽(存储: 离线存储, 日志: 升级日志, 源�
   let 槽: 数据库槽 = {
     id: 槽id,
     // SQLite 的 IndexedDB VFS 限制文件路径最长 64 字节 (mxPathname), 超出时 open 只会报笼统的 disk I/O error,
-    // 所以不带项目标识前缀 (项目标识可能很长), 用 uuid 保证不重名
-    fileName: `slot-${槽id.replaceAll('-', '')}.db`,
+    // 所以只带项目短哈希前缀 (不带完整项目标识), 用 uuid 保证不重名
+    fileName: 生成槽文件名(项目标识, 槽id),
     version: 日志.toVersion,
     createdAt: Date.now(),
     reason: 日志.emptyDatabase === true ? '空数据库' : '升级迁移结果',

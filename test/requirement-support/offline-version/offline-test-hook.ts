@@ -39,7 +39,7 @@ function 生成钩子脚本(端口: number): string {
   var 落盘计数 = {};
   var 待落盘 = new WeakMap();
   var 已报告库 = {};
-  function 是槽库(库名) { return typeof 库名 === 'string' && /^slot-[0-9a-f]{32}\\.db$/.test(库名); }
+  function 是槽库(库名) { return typeof 库名 === 'string' && /^[0-9a-f]{14}-slot-[0-9a-f]{32}\\.db$/.test(库名); }
   function 描述写入(库名, 表名, 值, 键) {
     if (typeof 库名 === 'string' && /-offline$/.test(库名)) {
       if (表名 === 'kv') {

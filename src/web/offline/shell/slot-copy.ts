@@ -1,4 +1,5 @@
-import { 当前指针, 数据库槽, 框架库键 } from '../../../model/offline-version/offline-version'
+import { 项目标识 } from '../../../app/meta-info'
+import { 当前指针, 数据库槽, 框架库键, 生成槽文件名 } from '../../../model/offline-version/offline-version'
 import { 删除槽数据库, 读取槽数据库大小 } from '../offline-slot-file'
 import { 事务操作 } from '../offline-store'
 import { 检查剩余空间 } from './backup-flow'
@@ -6,9 +7,9 @@ import { 外壳SQLite客户端 } from './shell-sqlite-client'
 
 // 补丁, 维护快照等 "复制后切换" 操作共用: 把一个槽复制成新槽, 失败时丢弃新文件, 成功时用一个事务切换指针
 
-/** 新槽的文件名. 与升级的暂存槽一致: SQLite 的 IndexedDB VFS 限制路径最长 64 字节, 所以只用 uuid, 不带项目标识 */
+/** 新槽的文件名: 带项目短哈希前缀, 见 生成槽文件名 */
 export function 新槽文件名(槽id: string): string {
-  return `slot-${槽id.replaceAll('-', '')}.db`
+  return 生成槽文件名(项目标识, 槽id)
 }
 
 /**

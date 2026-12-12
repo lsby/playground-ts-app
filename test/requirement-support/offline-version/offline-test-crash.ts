@@ -19,7 +19,7 @@ import type { 静态站点服务 } from './offline-test-server'
 // 真实崩溃测试的公共部分: 种子数据 (已安装 1.0.0 / 已升级到 1.1.0 的浏览器目录), 在精确时刻杀掉浏览器并读取崩溃现场, 重启和核对
 
 export let 种子密码 = 'OldPass26!'
-let 槽库文件模式 = /^slot-[0-9a-f]{32}\.db$/u
+let 槽库文件模式 = /^[0-9a-f]{14}-slot-[0-9a-f]{32}\.db$/u
 
 export type 现场 = { 库: 框架库快照; 槽库们: string[] }
 
@@ -73,7 +73,7 @@ export async function 读取现场(浏览器: 持久浏览器): Promise<现场> 
   let 库 = await 读取框架库(浏览器.引擎)
   let 槽库们 = await 在页面求值(
     浏览器.引擎,
-    `async () => (await indexedDB.databases()).map((库) => 库.name ?? '').filter((名) => /^slot-[0-9a-f]{32}\\.db$/.test(名))`,
+    `async () => (await indexedDB.databases()).map((库) => 库.name ?? '').filter((名) => /^[0-9a-f]{14}-slot-[0-9a-f]{32}\\.db$/.test(名))`,
     z.array(z.string()),
   )
   return { 库, 槽库们: 槽库们.filter((名): boolean => 槽库文件模式.test(名)).sort() }

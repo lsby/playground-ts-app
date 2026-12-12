@@ -1,6 +1,7 @@
 import {
   当前指针,
   数据库槽,
+  是本项目槽文件名,
   框架库键,
   检查可回退,
   清单总大小,
@@ -119,15 +120,16 @@ export async function 执行删除(存储: 离线存储, 计划: 删除计划): 
   if (失败.length !== 0) throw new Error(`记录已删除, 但部分文件没能清理: ${失败.join('; ')}`)
 }
 
-let 孤立槽文件模式 = /^slot-[0-9a-f]{32}\.db$/u
-
-/** 收走没有槽记录引用的槽文件 (升级, 导入中途中断留下的). 存在升级日志时不处理, 日志里可能有暂存槽 */
-export async function 清理孤立槽文件(存储: 离线存储): Promise<number> {
+/**
+ * 收走没有槽记录引用的槽文件 (升级, 导入中途中断留下的). 存在升级日志时不处理, 日志里可能有暂存槽.
+ * 只处理带本项目前缀的文件: 同 origin 的其他项目的槽文件, 以及无法判断归属的旧格式 slot-<uuid>.db 一律不碰
+ */
+export async function 清理孤立槽文件(存储: 离线存储, 项目标识: string): Promise<number> {
   if ((await 存储.读升级日志()) !== undefined) return 0
   let 已引用 = new Set((await 存储.读全部数据库槽()).map((槽) => 槽数据库名(槽.fileName)))
   let 数量 = 0
   for (let 库 of await indexedDB.databases()) {
-    if (库.name === undefined || 孤立槽文件模式.test(库.name) === false || 已引用.has(库.name) === true) continue
+    if (库.name === undefined || 是本项目槽文件名(项目标识, 库.name) === false || 已引用.has(库.name) === true) continue
     await 删除槽数据库(库.name)
     数量 += 1
   }

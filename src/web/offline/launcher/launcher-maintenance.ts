@@ -43,7 +43,7 @@ export async function 清理残留缓存(选项: { 清理其他外壳缓存: boo
 async function 清理孤立槽(): Promise<void> {
   await navigator.locks.request(升级锁名, { ifAvailable: true }, async (锁): Promise<void> => {
     if (锁 === null) return
-    let 数量 = await 清理孤立槽文件(存储)
+    let 数量 = await 清理孤立槽文件(存储, 项目标识)
     if (数量 !== 0) await 记录日志('info', `已清理没有记录的残留数据库文件: ${数量} 个`)
   })
 }

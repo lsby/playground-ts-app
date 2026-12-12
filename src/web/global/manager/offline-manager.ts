@@ -237,7 +237,7 @@ export let 离线管理器 = {
     return await 在版本操作锁内(async () => {
       let 计划 = 规划一键清理(await 列出版本与槽(存储))
       await 执行删除(存储, 计划)
-      await 清理孤立槽文件(存储)
+      await 清理孤立槽文件(存储, 项目标识)
       return { 删除版本数: 计划.版本.length, 删除槽数: 计划.槽id.length, 腾出字节: 计划.可腾出字节 }
     })
   },
