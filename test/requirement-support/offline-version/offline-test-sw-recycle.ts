@@ -113,7 +113,7 @@ export type 回收环境 = { 服务: 静态站点服务; 站点们: { 一点零:
 export async function 运行回收且升级页存活(环境: 回收环境): Promise<回收场景结果> {
   let { 服务 } = 环境
   let 目录 = 创建临时目录('sw-recycle-alive')
-  复制目录(环境.种子一点零, 目录)
+  await 复制目录(环境.种子一点零, 目录)
   服务.切换站点(环境.站点们.一点零)
   let 钩子 = await 崩溃钩子服务.获得()
   钩子.重置()
@@ -164,7 +164,7 @@ export async function 运行回收且升级页存活(环境: 回收环境): Prom
 export async function 运行回收且升级页已关闭(环境: 回收环境): Promise<回收场景结果> {
   let { 服务 } = 环境
   let 目录 = 创建临时目录('sw-recycle-closed')
-  复制目录(环境.种子一点零, 目录)
+  await 复制目录(环境.种子一点零, 目录)
   服务.切换站点(环境.站点们.一点零)
   let 钩子 = await 崩溃钩子服务.获得()
   钩子.重置()

@@ -69,7 +69,7 @@ export async function 构建网站(公共路径: string, 产物目录: string): 
     path.join(原目录, 'website-build.json'),
     `${JSON.stringify(网站构建信息模式.parse({ schemaVersion: 1, publicPath: 公共路径, gitCommit: 发布信息.gitCommit }), null, 2)}\n`,
   )
-  复制网站产物(原目录, 产物目录)
+  await 复制网站产物(原目录, 产物目录)
 }
 
 async function 构建离线网站(公共路径: string, 产物目录: string, 配置: 网站配置): Promise<void> {
@@ -78,7 +78,7 @@ async function 构建离线网站(公共路径: string, 产物目录: string, �
   let 初始数据库文件名 = 计算初始数据库文件名()
   // 业务代码里的离线管理器 (检查更新) 要验签 versions.json, 需要和外壳相同的公钥列表; 公钥是公开信息
   await 构建业务应用(`${公共路径}${版本目录(版本)}`, { OFFLINE_SIGNING_PUBLIC_KEYS: 离线配置.公钥列表.join(',') })
-  fs.rmSync(外壳构建目录, { recursive: true, force: true })
+  await fs.promises.rm(外壳构建目录, { recursive: true, force: true })
   await 执行任务(
     {
       'bundle:offline-shell': {
@@ -107,7 +107,7 @@ async function 构建离线网站(公共路径: string, 产物目录: string, �
   )
   固定启动器位置(外壳构建目录, 公共路径)
   let 发布信息 = 创建发布信息(网站项目根目录, 纯前端生产环境文件)
-  组装离线产物({
+  await 组装离线产物({
     业务目录: path.join(网站项目根目录, 'dist/src/web'),
     外壳目录: 外壳构建目录,
     暂存目录: 离线暂存目录,
@@ -125,16 +125,16 @@ async function 构建离线网站(公共路径: string, 产物目录: string, �
   // 存档放在 dist/offline-packages (不在任何平台产物目录内), 不会被上传
   let 存档文件 = 存档离线安装包(离线暂存目录, 版本, 项目标识, path.basename(产物目录), 离线配置.公钥列表)
   console.log(`离线安装包已存档: ${存档文件}`)
-  复制网站产物(离线暂存目录, 产物目录)
-  fs.rmSync(离线暂存目录, { recursive: true, force: true })
-  fs.rmSync(外壳构建目录, { recursive: true, force: true })
+  await 复制网站产物(离线暂存目录, 产物目录)
+  await fs.promises.rm(离线暂存目录, { recursive: true, force: true })
+  await fs.promises.rm(外壳构建目录, { recursive: true, force: true })
 }
 
-export function 复制网站产物(原目录: string, 目标目录: string): void {
+export async function 复制网站产物(原目录: string, 目标目录: string): Promise<void> {
   let 发布目录 = path.join(网站项目根目录, 'dist/web-publish')
   if (path.dirname(目标目录) !== 发布目录) throw new 网站发布错误('网站产物目录必须直接位于 dist/web-publish')
-  fs.rmSync(目标目录, { recursive: true, force: true })
-  fs.cpSync(原目录, 目标目录, { recursive: true })
+  await fs.promises.rm(目标目录, { recursive: true, force: true })
+  await fs.promises.cp(原目录, 目标目录, { recursive: true })
 }
 
 export function 验证网站产物(公共路径: string, 产物目录: string): void {

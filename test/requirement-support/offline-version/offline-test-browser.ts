@@ -24,9 +24,9 @@ export function 创建临时目录(前缀: string): string {
   return 目录
 }
 
-export function 复制目录(源: string, 目标: string): void {
-  fs.rmSync(目标, { recursive: true, force: true })
-  fs.cpSync(源, 目标, { recursive: true })
+export async function 复制目录(源: string, 目标: string): Promise<void> {
+  await fs.promises.rm(目标, { recursive: true, force: true })
+  await fs.promises.cp(源, 目标, { recursive: true })
 }
 
 type 进程信息 = { pid: number; ppid: number; 内存KB: number; 命令: string }

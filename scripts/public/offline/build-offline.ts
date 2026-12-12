@@ -168,7 +168,7 @@ function 写入外壳指纹(暂存目录: string, 外壳文件: string[]): void 
 }
 
 // 把业务产物和外壳产物拼成最终目录结构, 并生成清单与签名. 暂存目录 = 最终产物目录的内容
-export function 组装离线产物(参数: {
+export async function 组装离线产物(参数: {
   业务目录: string
   外壳目录: string
   暂存目录: string
@@ -177,16 +177,17 @@ export function 组装离线产物(参数: {
   配置: 离线配置
   // 默认读取 prisma/migrations 的完整迁移列表; 需求测试构建带额外迁移的版本时由调用方显式传入完整列表
   迁移列表?: 迁移条目[]
-}): void {
+}): Promise<void> {
   let { 业务目录, 外壳目录, 暂存目录, 版本, gitCommit, 配置 } = 参数
   if (fs.existsSync(path.join(外壳目录, 'index.html')) === false) throw new 网站发布错误('外壳产物缺少 index.html')
-  fs.rmSync(暂存目录, { recursive: true, force: true })
+  await fs.promises.rm(暂存目录, { recursive: true, force: true })
   fs.mkdirSync(暂存目录, { recursive: true })
-  fs.cpSync(外壳目录, 暂存目录, { recursive: true })
+  // Node 24 的同步递归复制在 Windows 中文路径下可能直接终止进程, 使用异步文件操作保留正常的错误处理.
+  await fs.promises.cp(外壳目录, 暂存目录, { recursive: true })
   let 版本目录路径 = path.join(暂存目录, 版本目录(版本))
   if (fs.existsSync(版本目录路径) === true) throw new 网站发布错误('外壳产物与版本目录冲突')
   fs.mkdirSync(版本目录路径, { recursive: true })
-  fs.cpSync(业务目录, 版本目录路径, { recursive: true })
+  await fs.promises.cp(业务目录, 版本目录路径, { recursive: true })
 
   // 外壳清单: 根目录下除 v/ 与发布元数据外的全部文件
   let 外壳文件 = 列出相对文件(暂存目录).filter(

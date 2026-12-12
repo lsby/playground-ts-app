@@ -79,7 +79,7 @@ function 注入环境(): Record<string, string> {
 export function 构建外壳(): Promise<string> {
   return 只构建一次('外壳', async (): Promise<string> => {
     let 目录 = path.join(测试构建根目录, 'shell')
-    fs.rmSync(目录, { recursive: true, force: true })
+    await fs.promises.rm(目录, { recursive: true, force: true })
     await 运行Parcel(
       'bundle:offline-test-shell',
       [
@@ -104,7 +104,7 @@ export function 构建外壳(): Promise<string> {
 export function 构建业务(版本: 版本号, 变体: 业务变体 = '正常'): Promise<string> {
   return 只构建一次(`业务-${版本}-${变体}`, async (): Promise<string> => {
     let 目录 = path.join(测试构建根目录, `biz-${版本}-${变体}`)
-    fs.rmSync(目录, { recursive: true, force: true })
+    await fs.promises.rm(目录, { recursive: true, force: true })
     await 运行Parcel(
       `bundle:offline-test-biz-${版本}`,
       [
@@ -165,8 +165,8 @@ function 构建钩子外壳(): Promise<string> {
   return 只构建一次('外壳-崩溃钩子', async (): Promise<string> => {
     let 源 = await 构建外壳()
     let 目录 = path.join(测试构建根目录, 'shell-hook')
-    fs.rmSync(目录, { recursive: true, force: true })
-    fs.cpSync(源, 目录, { recursive: true })
+    await fs.promises.rm(目录, { recursive: true, force: true })
+    await fs.promises.cp(源, 目录, { recursive: true })
     await 注入崩溃钩子(目录, /^shell-sqlite-worker\..+\.js$/u)
     return 目录
   })
@@ -187,7 +187,7 @@ async function 实际组装站点(选项: 站点选项): Promise<string> {
     构建业务(选项.版本, 变体),
   ])
   let 站点目录 = path.join(测试构建根目录, `site-${选项.版本}-${变体}`)
-  组装离线产物({
+  await 组装离线产物({
     业务目录,
     外壳目录,
     暂存目录: 站点目录,
@@ -203,16 +203,16 @@ async function 实际组装站点(选项: 站点选项): Promise<string> {
 
 // 以下是在已签名站点上做手脚的辅助, 用来构造被篡改的发布物. 每种改动复制出一份新目录, 不影响原站点
 
-function 复制站点(源目录: string, 名称: string): string {
+async function 复制站点(源目录: string, 名称: string): Promise<string> {
   let 目标 = path.join(测试构建根目录, `site-${名称}`)
-  fs.rmSync(目标, { recursive: true, force: true })
-  fs.cpSync(源目录, 目标, { recursive: true })
+  await fs.promises.rm(目标, { recursive: true, force: true })
+  await fs.promises.cp(源目录, 目标, { recursive: true })
   return 目标
 }
 
 /** 清单和版本列表被另一把密钥重新签名: 文件哈希都对得上, 但签名不是受信任的密钥签的 */
-export function 构造攻击者重签站点(源目录: string, 版本: 版本号, 名称: string): string {
-  let 目标 = 复制站点(源目录, 名称)
+export async function 构造攻击者重签站点(源目录: string, 版本: 版本号, 名称: string): Promise<string> {
+  let 目标 = await 复制站点(源目录, 名称)
   for (let [内容文件, 签名文件] of [
     [path.join(目标, 版本目录(版本), 'manifest.json'), path.join(目标, 版本目录(版本), 'manifest.sig')],
     [path.join(目标, 'versions.json'), path.join(目标, 'versions.sig')],
@@ -223,8 +223,8 @@ export function 构造攻击者重签站点(源目录: string, 版本: 版本号
 }
 
 /** 清单和签名都没动, 但某个文件的内容被改了 (哈希与大小都对不上) */
-export function 构造文件被篡改站点(源目录: string, 版本: 版本号, 名称: string): string {
-  let 目标 = 复制站点(源目录, 名称)
+export async function 构造文件被篡改站点(源目录: string, 版本: 版本号, 名称: string): Promise<string> {
+  let 目标 = await 复制站点(源目录, 名称)
   let 版本目录路径 = path.join(目标, 版本目录(版本))
   let 脚本 = fs.readdirSync(版本目录路径).find((文件): boolean => /^login\..+\.js$/u.test(文件))
   if (脚本 === undefined) throw new Error('找不到可以篡改的业务脚本')
@@ -233,8 +233,8 @@ export function 构造文件被篡改站点(源目录: string, 版本: 版本号
 }
 
 /** 用另一个公共路径构造某个版本的离线安装包: 入口页里引用的绝对路径不在当前站点作用域下, 并重新签名 */
-export function 构造其他公共路径的版本目录(源站点: string, 版本: 版本号, 名称: string): string {
-  let 目标站点 = 复制站点(源站点, 名称)
+export async function 构造其他公共路径的版本目录(源站点: string, 版本: 版本号, 名称: string): Promise<string> {
+  let 目标站点 = await 复制站点(源站点, 名称)
   let 版本目录路径 = path.join(目标站点, 版本目录(版本))
   let 入口文件 = path.join(版本目录路径, 'index.html')
   fs.writeFileSync(
@@ -282,7 +282,7 @@ export function 签发测试补丁(载荷: 补丁载荷, 密钥: 签名密钥对
 export function 构建未开启离线的站点(): Promise<string> {
   return 只构建一次('普通纯前端', async (): Promise<string> => {
     let 目录 = path.join(测试构建根目录, 'site-plain')
-    fs.rmSync(目录, { recursive: true, force: true })
+    await fs.promises.rm(目录, { recursive: true, force: true })
     await 运行Parcel(
       'bundle:offline-test-plain',
       [...Parcel基础参数, '--no-scope-hoist', '--dist-dir', 相对根目录(目录), '--public-url', 测试公共路径],
@@ -293,8 +293,8 @@ export function 构建未开启离线的站点(): Promise<string> {
 }
 
 /** 模拟旧版本的清单: 去掉迁移列表 (旧启动器时代构建的版本没有它) 并用主密钥重新签名. 返回新站点目录 */
-export function 构造无迁移列表站点(源目录: string, 版本: 版本号, 名称: string): string {
-  let 目标 = 复制站点(源目录, 名称)
+export async function 构造无迁移列表站点(源目录: string, 版本: 版本号, 名称: string): Promise<string> {
+  let 目标 = await 复制站点(源目录, 名称)
   let 清单文件 = path.join(目标, 版本目录(版本), 'manifest.json')
   let { migrations: _去掉, ...其余 } = 版本清单模式.parse(JSON.parse(fs.readFileSync(清单文件, 'utf8')))
   fs.writeFileSync(清单文件, `${JSON.stringify(其余, null, 2)}\n`)

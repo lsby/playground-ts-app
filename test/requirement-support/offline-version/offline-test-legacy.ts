@@ -48,7 +48,7 @@ for (let 版本 of 配置.版本们) {
   fs.rmSync(业务目录, { recursive: true, force: true })
   await 运行Parcel('bundle:legacy-biz-' + 版本, [...Parcel基础参数, '--no-scope-hoist', '--dist-dir', 相对(业务目录), '--public-url', 配置.公共路径 + 'v/' + 版本 + '/'], {})
   let 站点目录 = path.join(配置.输出根, 'site-' + 版本)
-  组装离线产物({
+  await 组装离线产物({
     业务目录,
     外壳目录,
     暂存目录: 站点目录,

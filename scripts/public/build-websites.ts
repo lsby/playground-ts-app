@@ -14,7 +14,7 @@ async function 构建全部网站(): Promise<void> {
     if (已有目录 === undefined) {
       await 构建网站(目标.公共路径, 目标.产物目录)
       已构建路径.set(目标.公共路径, 目标.产物目录)
-    } else 复制网站产物(已有目录, 目标.产物目录)
+    } else await 复制网站产物(已有目录, 目标.产物目录)
   }
 }
 
