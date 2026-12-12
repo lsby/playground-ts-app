@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { 定位脚本, 落点验证脚本 } from '../../src/model/ios-test/web-script'
+import { 定位脚本, 落点验证脚本 } from '../../../src/model/ios-test/web-script'
 import {
   屏幕转网页坐标,
   描述元素,
@@ -8,10 +8,10 @@ import {
   比例是否一致,
   生成定位候选,
   type 元素描述,
-} from '../../src/model/web-locate/candidates'
-import { 地址一致, 比较地址变化, 规范地址 } from '../../src/model/web-locate/page-url'
-import { 整理落点结果 } from '../../src/model/web-locate/probe'
-import { 清理脚本, 落点脚本, 读取视口脚本 } from '../../src/model/web-locate/scripts'
+} from '../../../src/model/web-locate/candidates'
+import { 地址一致, 比较地址变化, 规范地址 } from '../../../src/model/web-locate/page-url'
+import { 整理落点结果 } from '../../../src/model/web-locate/probe'
+import { 清理脚本, 落点脚本, 读取视口脚本 } from '../../../src/model/web-locate/scripts'
 
 function 描述(覆盖: Partial<元素描述>): 元素描述 {
   return { 标签: 'button', ...覆盖 }

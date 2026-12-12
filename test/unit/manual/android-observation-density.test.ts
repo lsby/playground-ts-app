@@ -1,11 +1,11 @@
 import sharp from 'sharp'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { 安卓测试引擎, 执行ADB } from '../../src/model/android-test'
-import { 解析安卓屏幕密度 } from '../../src/model/android-test/density'
-import { 创建安卓观察适配器 } from '../../src/test-tools/android-observation'
+import { 安卓测试引擎, 执行ADB } from '../../../src/model/android-test'
+import { 解析安卓屏幕密度 } from '../../../src/model/android-test/density'
+import { 创建安卓观察适配器 } from '../../../src/test-tools/android-observation'
 
-vi.mock('../../src/model/android-test/adb', () => ({ 执行ADB: vi.fn() }))
+vi.mock('../../../src/model/android-test/adb', () => ({ 执行ADB: vi.fn() }))
 
 beforeEach((): void => {
   vi.resetAllMocks()

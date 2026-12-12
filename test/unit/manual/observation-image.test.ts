@@ -1,8 +1,8 @@
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 
-import { 压缩步骤截图 } from '../../src/test-tools/evidence-image'
-import { 压缩观察图片, 计算观察图片尺寸 } from '../../src/test-tools/observation-image'
+import { 压缩步骤截图 } from '../../../src/test-tools/evidence-image'
+import { 压缩观察图片, 计算观察图片尺寸 } from '../../../src/test-tools/observation-image'
 
 describe('自动观察图片动态缩放', () => {
   it('高倍手机按约两百万像素缩小，保持比例和手机清晰度', (): void => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { 权限活动来自测试应用 } from '../../src/model/android-test/foreground'
+import { 权限活动来自测试应用 } from '../../../src/model/android-test/foreground'
 
 let 包名 = 'com.example.mobiletest.localtest'
 let 启动组件 = `${包名}/com.example.mobiletest.MainActivity`

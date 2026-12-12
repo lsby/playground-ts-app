@@ -11,7 +11,7 @@ import {
   计算灰度方差,
   读取灰度图,
   type 模板点击选项,
-} from '../../src/test-tools/template-match'
+} from '../../../src/test-tools/template-match'
 
 type 画布 = { 宽: number; 高: number; 数据: Uint8Array }
 

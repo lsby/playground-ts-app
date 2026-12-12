@@ -1,9 +1,9 @@
 import sharp from 'sharp'
 import { describe, expect, it, vi } from 'vitest'
 
-import { 格式化需求测试错误 } from '../../scripts/test/requirement/format-error'
-import { 标注截图, 获得视口内标注位置 } from '../../src/model/browser-test/screenshot'
-import { 浏览器目标歧义错误 } from '../../src/test-tools/browser-target'
+import { 格式化需求测试错误 } from '../../../scripts/test/requirement/format-error'
+import { 标注截图, 获得视口内标注位置 } from '../../../src/model/browser-test/screenshot'
+import { 浏览器目标歧义错误 } from '../../../src/test-tools/browser-target'
 
 async function 创建原图(): Promise<Buffer> {
   return await sharp({ create: { width: 120, height: 100, channels: 3, background: '#ffffff' } })

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { 安卓配色模型 } from '../../scripts/test/mcp/android-input'
-import { 生成安卓调用代码 } from '../../scripts/test/requirement/android-operation-code'
-import type { JSON对象, 操作调用条目 } from '../../src/test-tools/operation-record'
+import { 安卓配色模型 } from '../../../scripts/test/mcp/android-input'
+import { 生成安卓调用代码 } from '../../../scripts/test/requirement/android-operation-code'
+import type { JSON对象, 操作调用条目 } from '../../../src/test-tools/operation-record'
 
 function 生成条目(参数: JSON对象): 操作调用条目 {
   return {

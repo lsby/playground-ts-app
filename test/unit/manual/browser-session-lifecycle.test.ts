@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import { afterAll, describe, expect, it } from 'vitest'
 
 let 执行文件 = promisify(execFile)
-let 项目根目录 = path.resolve(import.meta.dirname, '../..')
+let 项目根目录 = path.resolve(import.meta.dirname, '../../..')
 let 临时目录们: string[] = []
 
 afterAll(async (): Promise<void> => {

@@ -2,10 +2,10 @@ import { chromium, type Browser, type Page } from '@playwright/test'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { 浏览器测试引擎 } from '../../src/model/browser-test'
-import { 标注截图, 获得视口内标注位置 } from '../../src/model/browser-test/screenshot'
-import { 浏览器步骤取证作用域 } from '../../src/model/browser-test/step-evidence'
-import type { 浏览器步骤证据 } from '../../src/model/browser-test/types'
+import { 浏览器测试引擎 } from '../../../src/model/browser-test'
+import { 标注截图, 获得视口内标注位置 } from '../../../src/model/browser-test/screenshot'
+import { 浏览器步骤取证作用域 } from '../../../src/model/browser-test/step-evidence'
+import type { 浏览器步骤证据 } from '../../../src/model/browser-test/types'
 
 let 浏览器: Browser | undefined
 let 页面: Page

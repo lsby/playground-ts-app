@@ -4,19 +4,19 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 
-import { 复制模板资源 } from '../../scripts/test/requirement/export-file'
-import { 列出模板资源, 生成需求测试代码 } from '../../scripts/test/requirement/export-operation-record'
-import { 生成调用代码 } from '../../scripts/test/requirement/operation-code'
-import type { JSON对象, 录制增强, 操作调用条目 } from '../../src/test-tools/operation-record'
+import { 复制模板资源 } from '../../../scripts/test/requirement/export-file'
+import { 列出模板资源, 生成需求测试代码 } from '../../../scripts/test/requirement/export-operation-record'
+import { 生成调用代码 } from '../../../scripts/test/requirement/operation-code'
+import type { JSON对象, 录制增强, 操作调用条目 } from '../../../src/test-tools/operation-record'
 
-vi.mock('../../src/global/env', () => ({
+vi.mock('../../../src/global/env', () => ({
   获得环境变量: (): never => {
     throw new Error('本测试不使用后端环境')
   },
 }))
 
 let 执行文件 = promisify(execFile)
-let 项目根目录 = path.resolve(import.meta.dirname, '../..')
+let 项目根目录 = path.resolve(import.meta.dirname, '../../..')
 let 测试地址 = { 前端: 'http://localhost:3000', 后端: 'http://localhost:3001' }
 let 临时目录们: string[] = []
 

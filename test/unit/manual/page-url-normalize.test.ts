@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { 地址一致, 比较地址变化, 规范地址 } from '../../src/model/web-locate/page-url'
+import { 地址一致, 比较地址变化, 规范地址 } from '../../../src/model/web-locate/page-url'
 
 describe('页面地址规范化', () => {
   it('打包版 capacitor 地址 pathname 为空时和带斜杠的写法等价', () => {

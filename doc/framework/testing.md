@@ -6,10 +6,12 @@
 
 ## 单元测试 (Unit Testing)
 
-- **定位与目录**: 测试单个独立模块（如单个接口），与目标代码同目录存放（如 `src/interface/demo/base/add/t01.test.ts`）。
+- **定位与目录**:
+  - **接口生成测试**: 与目标接口同目录编写用例（如 `src/interface/demo/base/add/t01.test.ts`），运行测试时汇总生成至 `test/unit/generated/unit-test.test.ts`（Git 忽略，前置初始化脚本 `unit-test-prefix.ts` 同目录存放）。
+  - **手写单元测试**: 独立模块的单元测试存放在 `test/unit/manual/`。
 - **入口与命令**:
   - 由 `scripts/test/unit/run-test.ts` 驱动。
-  - 运行 `npm run test:unit`（支持交互选择、`--all` 全量、`--filter <正则>` 按仓库相对路径筛选手写测试及接口生成测试（未匹配时报错）、`--no-coverage` 跳过覆盖率、`--open` 打开报告），默认生成覆盖率与测试报告至 `test-outputs/coverage/index.html`。
+  - 运行 `npm run test:unit`（支持交互选择、`--all` 全量、`--scope <all|manual|generated>` 指定运行手写或生成测试、`--filter <正则>` 按仓库相对路径筛选手写测试及接口生成测试（未匹配时报错）、`--no-coverage` 跳过覆盖率、`--open` 打开报告），默认生成覆盖率与测试报告至 `test-outputs/coverage/index.html`。
 
 ## 集成测试 (Integration Testing)
 

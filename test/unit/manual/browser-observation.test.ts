@@ -1,9 +1,9 @@
 import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { 执行浏览器操作并观察 } from '../../scripts/test/mcp/browser-observation'
-import { 执行操作并观察 } from '../../scripts/test/mcp/screen-observation'
-import { 观察画面, type 画面观察适配器, type 观察截图 } from '../../src/test-tools/screen-observation'
+import { 执行浏览器操作并观察 } from '../../../scripts/test/mcp/browser-observation'
+import { 执行操作并观察 } from '../../../scripts/test/mcp/screen-observation'
+import { 观察画面, type 画面观察适配器, type 观察截图 } from '../../../src/test-tools/screen-observation'
 
 let 时钟 = vi.hoisted(() => ({ 当前: 0 }))
 vi.mock('node:timers/promises', () => ({

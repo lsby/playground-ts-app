@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { 整理落点结果 } from '../../src/model/web-locate/probe'
+import { 整理落点结果 } from '../../../src/model/web-locate/probe'
 
 describe('iOS 页面脚本返回 null 字段', () => {
   it('落点结果里值为 undefined 的字段被 iOS 变成 null 时仍能识别', async () => {

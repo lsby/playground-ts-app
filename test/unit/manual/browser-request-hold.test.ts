@@ -7,15 +7,15 @@ import { runInThisContext } from 'node:vm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
-import { 启动测试MCP } from '../../scripts/test/mcp/http'
-import type { MCP测试工具宿主 } from '../../scripts/test/mcp/tools'
-import { 生成调用代码 } from '../../scripts/test/requirement/operation-code'
-import { 浏览器测试引擎 } from '../../src/model/browser-test'
-import { JSON对象模式 } from '../../src/model/data/json-value'
-import type { 需求测试工具 } from '../../src/model/test-requirement'
-import { 测试操作记录, type JSON对象 } from '../../src/test-tools/operation-record'
+import { 启动测试MCP } from '../../../scripts/test/mcp/http'
+import type { MCP测试工具宿主 } from '../../../scripts/test/mcp/tools'
+import { 生成调用代码 } from '../../../scripts/test/requirement/operation-code'
+import { 浏览器测试引擎 } from '../../../src/model/browser-test'
+import { JSON对象模式 } from '../../../src/model/data/json-value'
+import type { 需求测试工具 } from '../../../src/model/test-requirement'
+import { 测试操作记录, type JSON对象 } from '../../../src/test-tools/operation-record'
 
-vi.mock('../../src/global/env', () => ({
+vi.mock('../../../src/global/env', () => ({
   获得环境变量: (): never => {
     throw new Error('不使用业务后端配置')
   },
@@ -128,7 +128,7 @@ async function 回放(编号: number): Promise<void> {
 }
 
 beforeAll(async () => {
-  let 输出根 = path.resolve(import.meta.dirname, '../../test-outputs')
+  let 输出根 = path.resolve(import.meta.dirname, '../../../test-outputs')
   await mkdir(输出根, { recursive: true })
   目录 = await mkdtemp(path.join(输出根, 'browser-request-hold-'))
   记录 = new 测试操作记录(目录)

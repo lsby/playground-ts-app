@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { 生成需求测试代码 } from '../../scripts/test/requirement/export-operation-record'
-import { 生成调用代码 } from '../../scripts/test/requirement/operation-code'
-import { 推算回放超时 } from '../../scripts/test/requirement/operation-timeout'
-import type { JSON对象, 录制增强, 操作调用条目 } from '../../src/test-tools/operation-record'
+import { 生成需求测试代码 } from '../../../scripts/test/requirement/export-operation-record'
+import { 生成调用代码 } from '../../../scripts/test/requirement/operation-code'
+import { 推算回放超时 } from '../../../scripts/test/requirement/operation-timeout'
+import type { JSON对象, 录制增强, 操作调用条目 } from '../../../src/test-tools/operation-record'
 
-vi.mock('../../src/global/env', () => ({
+vi.mock('../../../src/global/env', () => ({
   获得环境变量: (): never => {
     throw new Error('本测试不使用后端环境')
   },
@@ -150,7 +150,7 @@ describe('导出实际回放调用', () => {
     let 条目 = { ...创建条目('browser_click', { name: 'a', target: { by: 'text', text: '继续' } }), start: '缺失时间' }
     let 输出 = 生成需求测试代码({
       需求模块路径: './requirement',
-      源码目录路径: '../../../src',
+      源码目录路径: '../../../../src',
       覆盖验收点键们: ['完成'],
       流程名称: '时间缺失的回放',
       测试思路: '验证旧录制的等待时间',

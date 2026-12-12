@@ -8,7 +8,7 @@
 /.key-recovery/
 /.external-lfs/recovery/
 /.external-lfs/operation.lock
-/test/unit/unit-test.test.ts
+/test/unit/generated/unit-test.test.ts
 
 # =========================
 # 编译与打包产物

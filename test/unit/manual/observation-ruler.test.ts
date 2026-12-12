@@ -1,7 +1,7 @@
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 
-import { 添加刻度边框, 选择大刻度间隔 } from '../../src/test-tools/observation-image'
+import { 添加刻度边框, 选择大刻度间隔 } from '../../../src/test-tools/observation-image'
 
 describe('观察图片刻度边框', () => {
   it.each([

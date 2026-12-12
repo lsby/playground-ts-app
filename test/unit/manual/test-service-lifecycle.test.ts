@@ -7,15 +7,15 @@ import path from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
-import { 优雅关闭测试服务进程, 等待测试进程输出, 观察测试进程关闭 } from '../../scripts/test/test-process'
-import { 测试服务 } from '../../scripts/test/test-server'
-import { 测试服务关闭消息 } from '../../src/test-tools/test-service-protocol'
+import { 优雅关闭测试服务进程, 等待测试进程输出, 观察测试进程关闭 } from '../../../scripts/test/test-process'
+import { 测试服务 } from '../../../scripts/test/test-server'
+import { 测试服务关闭消息 } from '../../../src/test-tools/test-service-protocol'
 
 let 配置 = vi.hoisted(() => {
   let 环境: Record<string, string> = {}
   return { 参数: new Array<string>(), 环境 }
 })
-vi.mock('../../scripts/task/taskfile/taskfile-test', () => ({
+vi.mock('../../../scripts/task/taskfile/taskfile-test', () => ({
   测试任务表: {
     'test:requirement:server': {
       说明: '受控 HTTP 子进程',
@@ -24,9 +24,9 @@ vi.mock('../../scripts/task/taskfile/taskfile-test', () => ({
     },
   },
 }))
-vi.mock('../../scripts/task/taskfile/taskfile-dev', () => ({ 开发任务表: {} }))
+vi.mock('../../../scripts/task/taskfile/taskfile-dev', () => ({ 开发任务表: {} }))
 
-let 项目根目录 = path.resolve(import.meta.dirname, '../..')
+let 项目根目录 = path.resolve(import.meta.dirname, '../../..')
 let 临时目录们: string[] = []
 let 服务们: 测试服务[] = []
 let 进程们: { 进程: ChildProcess; 关闭: ReturnType<typeof 观察测试进程关闭> }[] = []

@@ -1,11 +1,11 @@
 import { chromium, type Browser, type Page } from '@playwright/test'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { 定位脚本, 落点验证脚本 } from '../../src/model/ios-test/web-script'
-import { 屏幕转网页坐标, 生成定位候选 } from '../../src/model/web-locate/candidates'
-import { 执行页面脚本, 探测页面落点, 读取页面视口 } from '../../src/model/web-locate/playwright'
-import { 整理落点结果 } from '../../src/model/web-locate/probe'
-import { 清理脚本, 落点脚本 } from '../../src/model/web-locate/scripts'
+import { 定位脚本, 落点验证脚本 } from '../../../src/model/ios-test/web-script'
+import { 屏幕转网页坐标, 生成定位候选 } from '../../../src/model/web-locate/candidates'
+import { 执行页面脚本, 探测页面落点, 读取页面视口 } from '../../../src/model/web-locate/playwright'
+import { 整理落点结果 } from '../../../src/model/web-locate/probe'
+import { 清理脚本, 落点脚本 } from '../../../src/model/web-locate/scripts'
 
 // 需要真实浏览器：先试 Playwright 自带的 chromium，没有再试本机安装的 Chrome，都没有就整体跳过（不下载浏览器）。
 async function 启动浏览器(): Promise<Browser | undefined> {

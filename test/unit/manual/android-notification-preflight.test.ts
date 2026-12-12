@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { 安卓打开模型 } from '../../scripts/test/mcp/android-input'
-import { 生成安卓调用代码 } from '../../scripts/test/requirement/android-operation-code'
-import { 安卓测试引擎, 执行ADB } from '../../src/model/android-test'
-import { 通知权限状态稳定 } from '../../src/model/android-test/notification-preflight'
-import type { JSON对象, 操作调用条目 } from '../../src/test-tools/operation-record'
+import { 安卓打开模型 } from '../../../scripts/test/mcp/android-input'
+import { 生成安卓调用代码 } from '../../../scripts/test/requirement/android-operation-code'
+import { 安卓测试引擎, 执行ADB } from '../../../src/model/android-test'
+import { 通知权限状态稳定 } from '../../../src/model/android-test/notification-preflight'
+import type { JSON对象, 操作调用条目 } from '../../../src/test-tools/operation-record'
 
-vi.mock('../../src/model/android-test/adb', () => ({ 执行ADB: vi.fn() }))
+vi.mock('../../../src/model/android-test/adb', () => ({ 执行ADB: vi.fn() }))
 
 let 包名 = 'com.example.mobiletest.localtest'
 let 主活动 = `${包名}/com.example.mobiletest.MainActivity`

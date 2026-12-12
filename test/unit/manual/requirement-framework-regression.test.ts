@@ -10,23 +10,23 @@ import { format } from 'prettier'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
-import 浏览器回调规则 from '../../scripts/eslint/rule/no-browser-named-callback.js'
-import { 生成需求测试代码 } from '../../scripts/test/requirement/export-operation-record'
-import { 拆分需求测试源码 } from '../../scripts/test/requirement/export-split'
-import { 格式化需求测试错误 } from '../../scripts/test/requirement/format-error'
-import { 保存补测汇总, 获得失败流程名称们 } from '../../scripts/test/requirement/report-followup'
-import { 需求测试运行器 } from '../../scripts/test/requirement/run-requirement'
-import { 检查需求源码版本 } from '../../scripts/test/requirement/source-version'
-import { 创建测试子进程环境, 检查测试命令环境 } from '../../scripts/test/test-environment'
-import type { 导出回放步骤, 操作调用条目 } from '../../src/model/test-requirement/recording'
+import 浏览器回调规则 from '../../../scripts/eslint/rule/no-browser-named-callback.js'
+import { 生成需求测试代码 } from '../../../scripts/test/requirement/export-operation-record'
+import { 拆分需求测试源码 } from '../../../scripts/test/requirement/export-split'
+import { 格式化需求测试错误 } from '../../../scripts/test/requirement/format-error'
+import { 保存补测汇总, 获得失败流程名称们 } from '../../../scripts/test/requirement/report-followup'
+import { 需求测试运行器 } from '../../../scripts/test/requirement/run-requirement'
+import { 检查需求源码版本 } from '../../../scripts/test/requirement/source-version'
+import { 创建测试子进程环境, 检查测试命令环境 } from '../../../scripts/test/test-environment'
+import type { 导出回放步骤, 操作调用条目 } from '../../../src/model/test-requirement/recording'
 
-vi.mock('../../src/global/env', () => ({
+vi.mock('../../../src/global/env', () => ({
   获得环境变量: (): never => {
     throw new Error('本测试不使用后端环境')
   },
 }))
 
-let 项目根目录 = path.resolve(import.meta.dirname, '../..')
+let 项目根目录 = path.resolve(import.meta.dirname, '../../..')
 let 临时目录们: string[] = []
 let 执行文件 = promisify(execFile)
 

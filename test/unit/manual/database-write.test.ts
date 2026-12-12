@@ -7,17 +7,17 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { 注册测试工具, type MCP测试工具宿主 } from '../../scripts/test/mcp/tools'
-import { 生成需求测试代码 } from '../../scripts/test/requirement/export-operation-record'
-import type { 需求测试工具 } from '../../src/model/test-requirement'
-import { 需求测试数据库 } from '../../src/test-tools/database'
-import { 测试操作记录 } from '../../src/test-tools/operation-record'
+import { 注册测试工具, type MCP测试工具宿主 } from '../../../scripts/test/mcp/tools'
+import { 生成需求测试代码 } from '../../../scripts/test/requirement/export-operation-record'
+import type { 需求测试工具 } from '../../../src/model/test-requirement'
+import { 需求测试数据库 } from '../../../src/test-tools/database'
+import { 测试操作记录 } from '../../../src/test-tools/operation-record'
 
 let 环境 = vi.hoisted(() => ({ NODE_ENV: 'test', DB_PATH: '' }))
-vi.mock('../../src/global/env', () => ({ 获得环境变量: (): typeof 环境 => 环境 }))
+vi.mock('../../../src/global/env', () => ({ 获得环境变量: (): typeof 环境 => 环境 }))
 
 let 执行命令 = promisify(execFile)
-let 项目根目录 = path.resolve(import.meta.dirname, '../..')
+let 项目根目录 = path.resolve(import.meta.dirname, '../../..')
 let 目录 = ''
 let 数据库 = new 需求测试数据库(tmpdir())
 let 无记录 = (): void => {}
@@ -205,7 +205,7 @@ let 说明 = { 测试思路: undefined, 结论补充: undefined }
 let 测试地址 = { 前端: 'http://localhost', 后端: 'http://localhost' }
 let 导航参数 = { name: 'a', url: 'http://localhost/', timeoutMs: 5000, observe: false, observation: 'none' }
 
-function 导出(步骤组: Awaited<ReturnType<测试操作记录['准备导出']>>, 源码目录路径 = '../../../src'): string {
+function 导出(步骤组: Awaited<ReturnType<测试操作记录['准备导出']>>, 源码目录路径 = '../../../../src'): string {
   return 生成需求测试代码({
     ...说明,
     需求模块路径: './index.requirement',

@@ -4,13 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { 格式化需求测试错误 } from '../../scripts/test/requirement/format-error'
-import { 安卓测试引擎, 执行ADB } from '../../src/model/android-test'
-import { 需求测试安卓设备 } from '../../src/test-tools/android'
-import type { 移动测试配置 } from '../../src/test-tools/mobile-config'
+import { 格式化需求测试错误 } from '../../../scripts/test/requirement/format-error'
+import { 安卓测试引擎, 执行ADB } from '../../../src/model/android-test'
+import { 需求测试安卓设备 } from '../../../src/test-tools/android'
+import type { 移动测试配置 } from '../../../src/test-tools/mobile-config'
 
-vi.mock('../../src/model/android-test/adb', () => ({ 执行ADB: vi.fn() }))
-vi.mock('../../src/test-tools/mobile-config', () => ({
+vi.mock('../../../src/model/android-test/adb', () => ({ 执行ADB: vi.fn() }))
+vi.mock('../../../src/test-tools/mobile-config', () => ({
   读取移动测试配置: async (): Promise<移动测试配置> => ({
     Android: {
       包名: 'com.example.mobiletest.localtest',

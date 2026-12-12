@@ -1,11 +1,11 @@
 import { chromium, expect as 网页断言, type Page } from '@playwright/test'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { 格式化需求测试错误 } from '../../scripts/test/requirement/format-error'
-import { 执行ADB } from '../../src/model/android-test/adb'
-import { 安卓网页会话 } from '../../src/model/android-test/webview'
+import { 格式化需求测试错误 } from '../../../scripts/test/requirement/format-error'
+import { 执行ADB } from '../../../src/model/android-test/adb'
+import { 安卓网页会话 } from '../../../src/model/android-test/webview'
 
-vi.mock('../../src/model/android-test/adb', () => ({ 执行ADB: vi.fn() }))
+vi.mock('../../../src/model/android-test/adb', () => ({ 执行ADB: vi.fn() }))
 
 let 会话: 安卓网页会话 | undefined
 

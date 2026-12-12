@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { 筛选网页上下文, 选择网页上下文 } from '../../src/model/ios-test/web-context'
+import { 筛选网页上下文, 选择网页上下文 } from '../../../src/model/ios-test/web-context'
 
 describe('iOS 网页上下文筛选', () => {
   it('同 origin 下的任何页面都算，原生和其他来源不算，url 为 null 也不报错', () => {
