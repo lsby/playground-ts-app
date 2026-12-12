@@ -1,5 +1,6 @@
 import { WaSqliteWorkerDialect } from 'kysely-wasqlite-worker'
 import { 项目标识 } from '../../app/meta-info'
+import { 校验查询参数名 } from '../offline/offline-protocol'
 
 /**
  * SQLite runs in a dedicated Worker and persists its database through IndexedDB.
@@ -16,7 +17,10 @@ class 浏览器SQLite数据库适配器 extends WaSqliteWorkerDialect {
   private 是否已关闭 = false
 
   public constructor(fileName: string) {
-    let 工作线程 = new Worker(new URL('../pure-frontend/local-sqlite-worker.ts', import.meta.url), { type: 'module' })
+    let 工作线程 = new Worker(new URL('../pure-frontend/local-sqlite-worker.ts', import.meta.url), {
+      type: 'module',
+      name: 数据库校验日志id === undefined ? '' : `${校验查询参数名}:${数据库校验日志id}`,
+    })
     super({ fileName, preferOPFS: false, worker: 工作线程 })
     this.工作线程 = 工作线程
     let 原始终止 = 工作线程.terminate.bind(工作线程)
@@ -37,6 +41,12 @@ export let 创建浏览器sqlite数据库适配器 = (fileName: string): 浏览�
 
 // 离线版本框架按当前指针选定数据库槽后, 用槽的文件名覆盖默认文件名 (原样使用, 不再加项目标识前缀)
 let 数据库文件名覆盖: string | undefined
+let 数据库校验日志id: string | undefined
+
+export function 设置数据库校验日志id(日志id: string): void {
+  if (日志id === '') throw new Error('数据库校验日志 id 不能为空字符串')
+  数据库校验日志id = 日志id
+}
 
 export function 设置数据库文件名覆盖(文件名: string | undefined): void {
   if (文件名 === '') throw new Error('数据库文件名覆盖不能为空字符串')

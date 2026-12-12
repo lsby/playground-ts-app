@@ -22,16 +22,16 @@ import {
 } from '../offline-protocol'
 import { 清理遗留升级 } from '../offline-recovery'
 import { 离线存储 } from '../offline-store'
+import { 使用校验资源独占锁 } from '../offline-verify-lifecycle'
 import { 广播升级消息, 广播操作取消, 执行提交后收尾, 独占运行锁并执行, 独占运行锁超时错误 } from '../offline-version-op'
 import { 创建隐藏校验框架 } from './upgrade-iframe'
+import { 关闭校验框架 } from './verify-frame-close'
 
 // 升级页的编排: 抢升级锁 -> 清理遗留 -> 下载 -> 独占 -> 校验 (预演迁移 + 启动验证) -> 提交.
-// 全程持有升级锁; 独占阶段持有运行锁 (exclusive). 任何失败都清理现场, 当前版本和数据原样保留
+// 全程持有升级锁; 独占阶段持有运行锁 (exclusive). 失败保留当前版本和数据, 资源释放确认后清理暂存库
 
 let 校验阶段超时毫秒 = 30000
 let 轮询间隔毫秒 = 200
-// 移除校验 iframe 后等待其 Worker 释放数据库连接
-let 校验框架卸载等待毫秒 = 500
 
 export type 升级参数 = { 目标版本: 版本号; 空数据库: boolean }
 
@@ -50,6 +50,8 @@ class 升级流程错误 extends Error {
     super(message)
   }
 }
+
+class 校验资源关闭错误 extends Error {}
 
 type 流程上下文 = {
   存储: 离线存储
@@ -159,16 +161,26 @@ async function 校验并提交(上下文: 流程上下文, 日志id: string): Pr
   }
   let 地址 = `${作用域}${版本目录(日志.toVersion)}${登记.manifest.entry}?${校验查询参数名}=${日志id}`
   let 校验框架 = 创建隐藏校验框架(地址)
+  let 校验失败: { 原因: unknown } | undefined
   try {
     await 等待校验完成(上下文, 日志id, () => 已启动)
+  } catch (错误) {
+    校验失败 = { 原因: 错误 }
   } finally {
     监听频道.close()
-    校验框架.remove()
-    await 暂停(校验框架卸载等待毫秒)
+    try {
+      await 关闭校验框架(校验框架, 日志id)
+    } catch (错误) {
+      let 原因 = 校验失败 === undefined ? 错误 : new AggregateError([校验失败.原因, 错误], '校验和关闭资源均失败')
+      throw new 校验资源关闭错误('校验资源关闭未确认, 已保持原版本; 请关闭其他页面后重试', { cause: 原因 })
+    }
   }
+  if (校验失败 !== undefined) throw 校验失败.原因
 
-  日志 = await 推进阶段(上下文, 日志id, '验证中')
-  await 提交(存储, 日志)
+  await 使用校验资源独占锁(日志id, async (): Promise<void> => {
+    日志 = await 推进阶段(上下文, 日志id, '验证中')
+    await 提交(存储, 日志)
+  })
   // 提交事务已成功, 新版本已经生效. 以下是收尾区: 任何一步失败都只记日志, 不能让升级被报告为失败 (那会触发失败清理流程)
   let 收尾失败 = await 执行提交后收尾('通知升级页阶段变化', (): void => 通知阶段(上下文, { ...日志, stage: '已提交' }))
   if (收尾失败 !== undefined) await 写运行日志(存储, 'warn', 收尾失败)
@@ -274,6 +286,15 @@ async function 执行(上下文: 流程上下文): Promise<升级结果> {
   } catch (错误) {
     let 结果 = 转为失败结果(错误)
     await 写运行日志(存储, 'error', `${升级失败日志前缀} [${结果.类型}] ${结果.说明}`)
+    await 存储.更新升级日志(日志.id, (旧) => ({
+      ...旧,
+      failure: 旧.failure ?? { kind: 结果.类型, message: 结果.说明 },
+    }))
+    if (错误 instanceof 校验资源关闭错误) {
+      // 先阻止迟到的校验初始化, 暂存库和日志留给取得资源独占锁后的恢复流程.
+      广播操作取消(上下文.频道, 日志.id, 结果.类型, 结果.说明)
+      return 结果
+    }
     广播操作取消(上下文.频道, 日志.id, 结果.类型, 结果.说明)
     try {
       // 已下载的新版本保留, 重试或改用空数据库升级时不用重新下载

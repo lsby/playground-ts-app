@@ -94,6 +94,8 @@ export type 运行锁控制句柄 = { ready: Promise<void>; takeOver: () => 运�
 export let 升级页文件名 = 'upgrade.html'
 // 校验模式: 升级页在隐藏 iframe 中打开新版本, 地址带升级日志 id
 export let 校验查询参数名 = 'offline-verify'
+// 校验释放锁: API 与 SQLite Worker 访问校验数据库前持有 shared; 关闭确认后, 提交和恢复清理持有 exclusive.
+export let 校验释放锁名 = (日志id: string): string => `${项目标识}-offline-verify-hold-${日志id}`
 // 业务页面发起升级时写入 sessionStorage, 升级页读取一次后删除, 防止别人构造链接直接触发升级
 export let 升级意图存储键 = `${项目标识}-offline-upgrade-intent`
 export let 升级意图模式 = z.object({ to: 版本号模式, empty: z.boolean(), at: z.number().int() }).strict()

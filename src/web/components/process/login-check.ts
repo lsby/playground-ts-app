@@ -1,5 +1,6 @@
 import { 组件基类 } from '../../base/base'
 import { API管理器 } from '../../global/manager/api-manager'
+import { 读取校验日志id } from '../../offline/offline-run-lock'
 
 type 发出事件类型 = { 检测到未登录: null }
 type 监听事件类型 = {}
@@ -25,6 +26,14 @@ export class 检查登录组件 extends 组件基类<发出事件类型, 监听�
   }
 
   private 跳转登录页(): void {
+    // 隐藏校验页保留当前入口, 登录跳转会销毁已经完成自检且等待关闭的 Worker.
+    if (
+      window.parent !== window &&
+      'serviceWorker' in navigator &&
+      navigator.serviceWorker.controller !== null &&
+      读取校验日志id() !== undefined
+    )
+      return
     let 当前路径 = encodeURIComponent(window.location.pathname + window.location.search)
     window.location.assign(`./login.html?redirect=${当前路径}`)
   }

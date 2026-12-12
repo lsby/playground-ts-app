@@ -2,6 +2,7 @@ import { 框架库键, 运行日志 } from '../../model/offline-version/offline-
 import { 升级未完成日志, 升级锁名 } from './offline-protocol'
 import { 删除槽数据库 } from './offline-slot-file'
 import { 离线存储 } from './offline-store'
+import { 使用校验资源独占锁 } from './offline-verify-lifecycle'
 
 // 升级日志的清理与断电恢复. 启动器, 升级页共用. 调用方必须已持有升级锁 (见 尝试恢复未完成的升级)
 
@@ -17,6 +18,13 @@ export type 清理结果 = '无日志' | '未提交已清理' | '已提交已收
 export async function 清理遗留升级(存储: 离线存储, 选项: { 保留已下载版本: boolean }): Promise<清理结果> {
   let 日志 = await 存储.读升级日志()
   if (日志 === undefined) return '无日志'
+  return await 使用校验资源独占锁(日志.id, () => 清理已独占的升级(存储, 日志.id, 选项))
+}
+
+async function 清理已独占的升级(存储: 离线存储, 日志id: string, 选项: { 保留已下载版本: boolean }): Promise<清理结果> {
+  let 日志 = await 存储.读升级日志()
+  if (日志 === undefined) return '无日志'
+  if (日志.id !== 日志id) throw new Error('等待校验资源释放期间升级日志已变化, 拒绝清理')
   let 指针 = await 存储.读当前指针()
 
   if (日志.stage === '已提交') {

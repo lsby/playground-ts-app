@@ -9,7 +9,7 @@ import { 获得环境变量 } from '../../global/env/env'
 import { 全局资源 } from '../../global/global'
 import { init } from '../../init/init'
 import { 验证密码 } from '../../model/user/user-validation'
-import { 设置数据库文件名覆盖 } from '../mock/db-dialect-mock'
+import { 设置数据库文件名覆盖, 设置数据库校验日志id } from '../mock/db-dialect-mock'
 import { 启动运行日志收集 } from '../offline/offline-runtime-log'
 import { 离线存储 } from '../offline/offline-store'
 import { 应用浏览器迁移 } from './browser-database'
@@ -24,6 +24,7 @@ import {
   读取校验日志,
   读取自身版本,
 } from './upgrade-verify'
+import { 校验Worker生命周期 } from './verify-worker-lifecycle'
 
 declare let self: DedicatedWorkerGlobalScope
 
@@ -39,8 +40,8 @@ type 本地Worker命令 =
 type 本地Worker消息 = 本地API请求 | 本地Worker命令
 // slotSwitched 为 true 表示当前指针已不是本 Worker 打开的槽, 页面收到后刷新 (见 pure-frontend-client.ts)
 type 本地API响应 = { id: number; status: number; body: string; slotSwitched?: true }
-let 已初始化 = false
-let 初始化失败: unknown
+let 初始化任务: Promise<void> | undefined
+let 生命周期 = new 校验Worker生命周期((): Promise<void> => 全局资源.关闭())
 // 本 Worker 打开的数据库槽 (离线版本框架已安装且不是校验模式时才有). 之后每个请求都核对当前指针仍是它
 let 已打开槽: { 槽id: string; 版本: string } | undefined
 let 切换检查存储: 离线存储 | undefined
@@ -86,7 +87,14 @@ async function 初始化数据库(): Promise<void> {
   let 心跳: ReturnType<typeof 开始校验心跳> | undefined
   try {
     校验日志 = await 读取校验日志(存储)
-    if (校验日志 !== undefined) 心跳 = 开始校验心跳(存储, 校验日志.id)
+    if (校验日志 !== undefined) {
+      await 生命周期.启用(校验日志.id)
+      let 当前日志 = await 读取校验日志(存储)
+      if (当前日志 === undefined || 当前日志.id !== 校验日志.id) throw new Error('升级校验日志已变化, 无法初始化数据库')
+      校验日志 = 当前日志
+      设置数据库校验日志id(校验日志.id)
+      心跳 = 开始校验心跳(存储, 校验日志.id)
+    }
     if (校验日志 === undefined) {
       await 应用数据库槽覆盖(存储)
     } else {
@@ -115,21 +123,14 @@ async function 初始化数据库(): Promise<void> {
 }
 
 async function 确保已初始化(): Promise<void> {
-  if (已初始化 === true) return
   // 初始化失败后不重试, 避免校验模式重复复制数据库, 也让后续请求得到同一个明确的错误
-  if (初始化失败 !== undefined) throw 初始化失败
-  try {
-    await 初始化数据库()
-  } catch (错误) {
-    初始化失败 = 错误
-    throw 错误
-  }
-  已初始化 = true
+  初始化任务 ??= 初始化数据库()
+  await 初始化任务
 }
 
 self.addEventListener('message', (event: MessageEvent<本地Worker消息>) => {
   let 消息 = event.data
-  let 任务 = 'command' in 消息 ? 处理命令(消息) : 处理请求(消息)
+  let 任务 = 生命周期.处理((): Promise<本地API响应> => ('command' in 消息 ? 处理命令(消息) : 处理请求(消息)))
   void 任务.then(
     (响应) => self.postMessage(响应),
     (错误: unknown) => {
