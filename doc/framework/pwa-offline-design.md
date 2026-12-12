@@ -349,6 +349,8 @@ JS 补丁的运行环境: 独立 Worker, 脚本是一个异步函数体, 只有�
 
 ## 14. 测试
 
+需求测试位于 `test/requirement/offline-version/`, 运行 `npm run test:requirement -- --requirement=纯前端离线版本 --auto`. 流程不使用框架的测试服务: 辅助代码 (`test/requirement-support/offline-version/`) 在内存里生成测试签名密钥, 只调用 Parcel 打包 (不跑 tidy, 不改仓库文件), 组装并签名多个版本到 `test-outputs/offline-version/`, 用进程内静态服务提供站点, 停止服务即模拟断网. 迁移失败的版本只在构建产物里追加一条必然失败的迁移, 不改 `prisma/migrations`. 覆盖的情况:
+
 - 断电模拟: 用 Playwright 在升级的每一个步骤强行关闭页面, 重新打开后验证回到旧版本, 数据完整, 无残留.
 - 多标签页: 升级时有标签页不放锁, 验证升级按时失败且各页面恢复.
 - 迁移失败: 构造必然失败的迁移, 验证提示与 "空数据库升级" 路径.

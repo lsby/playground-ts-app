@@ -161,6 +161,8 @@ export function 组装离线产物(参数: {
   版本: 版本号
   gitCommit: string
   配置: 离线配置
+  // 默认读取 prisma/migrations 的最新迁移; 需求测试构建带额外迁移的版本时由调用方显式传入
+  最新迁移名?: string
 }): void {
   let { 业务目录, 外壳目录, 暂存目录, 版本, gitCommit, 配置 } = 参数
   if (fs.existsSync(path.join(外壳目录, 'index.html')) === false) throw new 网站发布错误('外壳产物缺少 index.html')
@@ -186,7 +188,7 @@ export function 组装离线产物(参数: {
     schemaVersion: 1,
     version: 版本,
     minLauncherProtocol: 启动器协议版本,
-    latestMigration: 读取最新迁移名(),
+    latestMigration: 参数.最新迁移名 ?? 读取最新迁移名(),
     gitCommit,
     entry: 'index.html',
     files: 版本文件.map((相对): { path: string; sha256: string; size: number } => {
