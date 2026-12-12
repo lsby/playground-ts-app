@@ -1,6 +1,5 @@
 /// <reference lib="webworker" />
 
-import { 项目标识 } from '../../../app/meta-info'
 import {
   外壳清单文件名,
   校验放行阶段,
@@ -11,7 +10,6 @@ import {
   版本号模式,
   版本目录,
   版本目录前缀,
-  版本缓存名,
 } from '../../../model/offline-version/offline-version'
 import { 恢复页文件名, 校验查询参数名 } from '../offline-protocol'
 import { 存储, 当前外壳缓存名, 获得作用域, 获得启动器脚本相对路径, 记录日志 } from './launcher-context'
@@ -117,7 +115,7 @@ async function 处理版本文件(请求: Request, 地址: URL, 相对路径: st
   目标.pathname = `${获得作用域().pathname}${版本目录(版本)}${文件路径}`
   目标.search = ''
   // 只从该版本自己的缓存取, 缺文件绝不回落网络, 防止新旧文件混用
-  let 命中 = await caches.match(目标.href, { cacheName: 版本缓存名(项目标识, 版本) })
+  let 命中 = await caches.match(目标.href, { cacheName: 登记.cacheName })
   if (命中 === undefined) {
     await 记录日志('error', `版本 ${版本} 的缓存缺少文件: ${文件路径}`)
     if (是导航 === true) return 跳转(恢复页地址())

@@ -18,7 +18,9 @@ import {
   版本目录,
   type 版本号,
   type 版本清单,
+  type 迁移条目,
 } from '../../../src/model/offline-version/offline-version'
+import { 浏览器迁移列表 } from '../../../src/web/pure-frontend/local-schema'
 import { 读取环境文件明文 } from '../../setup/env-crypto-core.mjs'
 import { 纯前端生产环境文件 } from '../../task/model/task-common'
 import { 发布信息文件名 } from '../release-info'
@@ -70,16 +72,28 @@ export function 计算初始数据库文件名(): string {
   return 完整文件名
 }
 
-export function 读取最新迁移名(): string {
+/**
+ * 读取 prisma/migrations 的完整迁移列表 (按迁移链顺序). 与 scripts/gen/gen-local-schema.ts 的计算方式完全一致:
+ * 目录按 localeCompare 排序, migration.sql 的 \r\n 先换成 \n 再取 sha256. 并与浏览器端生成的 local-schema.ts 逐项核对,
+ * 不一致说明生成文件过期 (需要先运行 generate:all), 直接中止, 免得版本清单里的迁移列表与浏览器真正执行的迁移不同
+ */
+export function 读取迁移列表(): 迁移条目[] {
   let 迁移目录 = path.join(网站项目根目录, 'prisma/migrations')
-  let 名称列表 = fs
+  let 列表 = fs
     .readdirSync(迁移目录, { withFileTypes: true })
     .filter((项): boolean => 项.isDirectory() === true)
-    .map((项): string => 项.name)
-    .sort()
-  let 最新 = 名称列表.at(-1)
-  if (最新 === undefined) throw new 网站发布错误('prisma/migrations 下没有迁移目录')
-  return 最新
+    .sort((左, 右) => 左.name.localeCompare(右.name))
+    .map((项): 迁移条目 => {
+      let SQL路径 = path.join(迁移目录, 项.name, 'migration.sql')
+      if (fs.existsSync(SQL路径) === false) throw new 网站发布错误(`迁移缺少 migration.sql: ${项.name}`)
+      let SQL = fs.readFileSync(SQL路径, 'utf-8').replace(/\r\n/gu, '\n')
+      return { name: 项.name, checksum: crypto.createHash('sha256').update(SQL).digest('hex') }
+    })
+  if (列表.length === 0) throw new 网站发布错误('prisma/migrations 下没有迁移目录')
+  let 浏览器侧 = JSON.stringify(浏览器迁移列表.map((迁移) => ({ name: 迁移.名称, checksum: 迁移.校验和 })))
+  if (JSON.stringify(列表) !== 浏览器侧)
+    throw new 网站发布错误('prisma/migrations 与 src/web/pure-frontend/local-schema.ts 不一致, 请先运行 generate:all')
+  return 列表
 }
 
 function 列出相对文件(根目录: string, 子目录 = ''): string[] {
@@ -161,8 +175,8 @@ export function 组装离线产物(参数: {
   版本: 版本号
   gitCommit: string
   配置: 离线配置
-  // 默认读取 prisma/migrations 的最新迁移; 需求测试构建带额外迁移的版本时由调用方显式传入
-  最新迁移名?: string
+  // 默认读取 prisma/migrations 的完整迁移列表; 需求测试构建带额外迁移的版本时由调用方显式传入完整列表
+  迁移列表?: 迁移条目[]
 }): void {
   let { 业务目录, 外壳目录, 暂存目录, 版本, gitCommit, 配置 } = 参数
   if (fs.existsSync(path.join(外壳目录, 'index.html')) === false) throw new 网站发布错误('外壳产物缺少 index.html')
@@ -184,11 +198,13 @@ export function 组装离线产物(参数: {
   // 版本清单
   let 版本文件 = 列出相对文件(版本目录路径).filter((相对): boolean => 相对 !== 清单文件名 && 相对 !== 清单签名文件名)
   if (版本文件.includes('index.html') === false) throw new 网站发布错误('业务产物缺少 index.html')
+  let 迁移列表 = 参数.迁移列表 ?? 读取迁移列表()
   let 清单: 版本清单 = 版本清单模式.parse({
     schemaVersion: 1,
     version: 版本,
     minLauncherProtocol: 启动器协议版本,
-    latestMigration: 参数.最新迁移名 ?? 读取最新迁移名(),
+    latestMigration: 迁移列表.at(-1)?.name,
+    migrations: 迁移列表,
     gitCommit,
     entry: 'index.html',
     files: 版本文件.map((相对): { path: string; sha256: string; size: number } => {

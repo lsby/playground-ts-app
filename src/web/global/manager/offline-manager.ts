@@ -49,7 +49,8 @@ export type 离线状态 =
   | { 启用: true; 已安装: true; 当前版本: 版本号; 已登记版本: 版本号[] }
 
 export type 更新检查结果 =
-  { 有新版本: false; 最新版本: 版本号 } | { 有新版本: true; 最新版本: 版本号; 本地最高版本: 版本号 }
+  | { 有新版本: false; 最新版本: 版本号 }
+  | { 有新版本: true; 最新版本: 版本号; 本地最高版本: 版本号 }
 
 export type 上次升级失败 = { 时间: number; 类型: 升级失败类型; 说明: string }
 
@@ -69,25 +70,31 @@ function 获得启动器(): ServiceWorker | undefined {
   return navigator.serviceWorker.controller ?? undefined
 }
 
-/** 被启动器控制且不是校验模式的页面, 全程以 shared 持有运行锁, 供升级时独占 */
+/**
+ * 令牌代数: 登录写入令牌时记下当时当前指针的 switchedAt. 令牌存在但代数与当前指针不同, 说明它是切换数据库之前登录的, 清除.
+ * 每个页面都各自比较 (清除本页内存里的令牌和 localStorage), 不依赖 "只有一个页面能取走的标记". 页面启动时, 以及每次取得运行锁时调用
+ */
+async function 清除过期的登录令牌(): Promise<void> {
+  let 指针 = await 存储.读当前指针()
+  if (指针 === undefined) return
+  API管理器.清除过期令牌(指针.switchedAt)
+}
+
+/** 被启动器控制且不是校验模式的页面, 全程以 shared 持有运行锁, 供升级时独占. 运行锁由启动器注入的内联脚本先取得, 这里接管它 */
 function 确保运行锁协调(): void {
   if (运行锁协调已启动 === true || 获得启动器() === undefined) return
   运行锁协调已启动 = true
-  启动运行锁协调()
-}
-
-/**
- * 切换当前指针后, 本机登录令牌要清除. 切换所在页面会立即清除; 这里处理它没来得及清除的情况 (例如断电).
- * 注册为 API 管理器的启动前置任务, 保证在任何接口请求读取令牌之前完成. 取走标记是一个事务, 多个页面只会有一个清除
- */
-async function 清除待清除的登录令牌(): Promise<void> {
-  if ((await 存储.取走待清除登录令牌标记()) === true) await API管理器.清除token()
+  启动运行锁协调({ 取得锁后: 清除过期的登录令牌 })
 }
 
 if (获得启动器() !== undefined && 读取校验日志id() === undefined) {
-  API管理器.添加启动前置任务(清除待清除的登录令牌())
+  // 注册为 API 管理器的启动前置任务, 保证在任何接口请求读取令牌之前完成; 设置令牌时也记下当前代数
+  API管理器.设置令牌代数提供者(async (): Promise<number | undefined> => (await 存储.读当前指针())?.switchedAt)
+  API管理器.添加启动前置任务(清除过期的登录令牌())
   // 页面错误与未处理的 Promise 拒绝写入运行日志 (进入诊断包). 普通 Web 与开发模式没有启动器控制, 不会走到这里
   启动运行日志收集('页面', 存储)
+  // 模块初始化就接管运行锁, 不等到 查询状态 或 报告启动成功
+  确保运行锁协调()
 }
 
 async function 在版本操作锁内<T>(任务: () => Promise<T>): Promise<T> {

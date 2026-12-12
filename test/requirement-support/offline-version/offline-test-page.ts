@@ -7,16 +7,23 @@ import { 升级意图存储键, 回退意图存储键, 运行锁名 } from '../.
 // 页面里的辅助脚本都用字符串书写: tsx 的 keepNames 会给函数里的命名局部函数插入 __name, 浏览器里找不到它.
 // 业务打包后拿不到离线管理器模块, 所以按它的实际机制写入一次性意图 (sessionStorage) 再跳转, 效果与用户点按钮相同
 
+// 页面辅助只用到引擎的这些能力: 框架的浏览器测试引擎满足它, 真实崩溃测试用持久浏览器目录启动的 Playwright 页面 (见 offline-test-browser.ts) 也实现它
+export type 离线测试引擎 = Pick<
+  浏览器测试引擎,
+  '导航' | '断言' | '获得地址' | '按角色' | '定位' | '验证可见' | '点击' | '输入' | '等待地址' | '添加初始化脚本'
+>
+
 export type 框架库快照 = z.infer<typeof 框架库快照模式>
 
 let 槽模式 = z.object({ id: z.string(), version: z.string(), reason: z.string(), fileName: z.string() }).passthrough()
-let 框架库快照模式 = z
+export let 框架库快照模式 = z
   .object({
     存在: z.boolean(),
     指针: z.object({ version: z.string(), slotId: z.string() }).passthrough().nullable(),
     升级日志: z.object({ id: z.string(), stage: z.string(), toVersion: z.string() }).passthrough().nullable(),
-    待清除登录令牌: z.boolean(),
     版本们: z.array(z.string()),
+    // 版本登记里承认的缓存名 (旧启动器留下的登记没有 cacheName, 为 null)
+    登记缓存们: z.array(z.object({ version: z.string(), cacheName: z.string().nullable() }).strict()),
     槽们: z.array(槽模式),
     运行日志们: z.array(z.object({ source: z.string(), level: z.string(), message: z.string() }).passthrough()),
     维护日志们: z.array(z.object({ operation: z.string(), detail: z.string(), success: z.boolean() }).passthrough()),
@@ -24,7 +31,7 @@ let 框架库快照模式 = z
   })
   .strict()
 
-let 读取框架库脚本 = `async (_元素, 库名) => {
+export let 读取框架库脚本 = `async (_元素, 库名) => {
   let 缓存名们 = await caches.keys()
   let 库 = await new Promise((完成, 失败) => {
     let 请求 = indexedDB.open(库名)
@@ -33,7 +40,7 @@ let 读取框架库脚本 = `async (_元素, 库名) => {
     请求.onsuccess = () => 完成(请求.result)
     请求.onerror = () => { if (不存在) 完成(null); else 失败(请求.error) }
   })
-  if (库 === null) return { 存在: false, 指针: null, 升级日志: null, 待清除登录令牌: false, 版本们: [], 槽们: [], 运行日志们: [], 维护日志们: [], 缓存名们 }
+  if (库 === null) return { 存在: false, 指针: null, 升级日志: null, 版本们: [], 登记缓存们: [], 槽们: [], 运行日志们: [], 维护日志们: [], 缓存名们 }
   let 读全部 = (表) => new Promise((完成, 失败) => {
     let 请求 = 库.transaction(表, 'readonly').objectStore(表).getAll()
     请求.onsuccess = () => 完成(请求.result)
@@ -48,8 +55,8 @@ let 读取框架库脚本 = `async (_元素, 库名) => {
     存在: true,
     指针: await 读键('current'),
     升级日志: await 读键('upgrade-journal'),
-    待清除登录令牌: (await 读键('pending-clear-token')) === true,
     版本们: (await 读全部('versions')).map((登记) => 登记.version),
+    登记缓存们: (await 读全部('versions')).map((登记) => ({ version: 登记.version, cacheName: 登记.cacheName ?? null })),
     槽们: await 读全部('slots'),
     运行日志们: await 读全部('logs'),
     维护日志们: await 读全部('maintenance-logs'),
@@ -59,7 +66,8 @@ let 读取框架库脚本 = `async (_元素, 库名) => {
   return 结果
 }`
 
-let 初始化脚本源码 = `
+// 只接管 confirm 和 prompt (大文件测试用: 下载交给 Playwright 的下载事件, 不在页面里读成 base64)
+export let 基础初始化脚本源码 = `
 window.confirm = () => true;
 window.prompt = () => {
   let 队列 = JSON.parse(sessionStorage.getItem('offline-test-prompt-queue') ?? '[]');
@@ -67,6 +75,17 @@ window.prompt = () => {
   sessionStorage.setItem('offline-test-prompt-queue', JSON.stringify(队列));
   return 值 === undefined ? null : 值;
 };
+// 测试注入: sessionStorage 里 offline-test-fail-token-clear 为 1 时, 清除登录令牌的 localStorage.removeItem 抛出 SecurityError
+// (模拟存储被禁用), 用来验证提交之后的收尾失败不会影响已生效的操作
+let 原移除 = Storage.prototype.removeItem;
+Storage.prototype.removeItem = function (键) {
+  if (this === window.localStorage && sessionStorage.getItem('offline-test-fail-token-clear') === '1' && String(键).endsWith('-api-token'))
+    throw new DOMException('测试注入: 禁止清除登录令牌', 'SecurityError');
+  return 原移除.call(this, 键);
+};
+`
+
+export let 初始化脚本源码 = `${基础初始化脚本源码}
 window.__测试下载 = [];
 // 模拟升级中途断电/关闭浏览器: 升级页广播到指定阶段时, 当前页面立刻跳到空白页 (标志只生效一次)
 let 原发送 = BroadcastChannel.prototype.postMessage;
@@ -99,7 +118,7 @@ HTMLAnchorElement.prototype.click = function () {
 
 /** 在页面里执行一段字符串形式的函数 (第一个参数是 html 元素), 结果经模式校验 */
 export async function 在页面求值<T>(
-  引擎: 浏览器测试引擎,
+  引擎: 离线测试引擎,
   函数源码: string,
   模式: z.ZodType<T>,
   参数?: unknown,
@@ -111,12 +130,12 @@ export async function 在页面求值<T>(
 }
 
 /** 每个浏览器会话开头调用一次: confirm 一律确认, prompt 从队列取值, 捕获文件下载 */
-export async function 准备测试页面(引擎: 浏览器测试引擎): Promise<void> {
+export async function 准备测试页面(引擎: 离线测试引擎): Promise<void> {
   // addInitScript 接收函数, 这里用 Function 构造器把字符串脚本包成函数, 避开 tsx 对局部函数的改写
   await 引擎.添加初始化脚本(new Function(初始化脚本源码) as () => void)
 }
 
-export async function 设置prompt队列(引擎: 浏览器测试引擎, 队列: string[]): Promise<void> {
+export async function 设置prompt队列(引擎: 离线测试引擎, 队列: string[]): Promise<void> {
   await 在页面求值(
     引擎,
     `(_元素, 队列) => { sessionStorage.setItem('offline-test-prompt-queue', JSON.stringify(队列)); return true }`,
@@ -126,7 +145,7 @@ export async function 设置prompt队列(引擎: 浏览器测试引擎, 队列: 
 }
 
 /** 让之后的升级在广播到某个阶段时, 当前页面立刻跳到空白页, 效果等同升级中途关闭浏览器或断电 */
-export async function 设置升级中断阶段(引擎: 浏览器测试引擎, 阶段: string): Promise<void> {
+export async function 设置升级中断阶段(引擎: 离线测试引擎, 阶段: string): Promise<void> {
   await 在页面求值(
     引擎,
     `(_元素, 阶段) => { sessionStorage.setItem('offline-test-kill-stage', 阶段); return true }`,
@@ -135,7 +154,7 @@ export async function 设置升级中断阶段(引擎: 浏览器测试引擎, �
   )
 }
 
-export async function 关闭弹窗(引擎: 浏览器测试引擎, 名称: string): Promise<void> {
+export async function 关闭弹窗(引擎: 离线测试引擎, 名称: string): Promise<void> {
   await 在页面求值(
     引擎,
     `(_元素, 名称) => { let 弹窗 = window.open('', 名称); if (弹窗 !== null) 弹窗.close(); return true }`,
@@ -144,12 +163,12 @@ export async function 关闭弹窗(引擎: 浏览器测试引擎, 名称: string
   )
 }
 
-export async function 读取框架库(引擎: 浏览器测试引擎): Promise<框架库快照> {
+export async function 读取框架库(引擎: 离线测试引擎): Promise<框架库快照> {
   return await 在页面求值(引擎, 读取框架库脚本, 框架库快照模式, `${项目标识}-offline`)
 }
 
 /** 页面加载过程中读取可能因为导航失败, 轮询时用它把这类失败当作 "还没好" */
-export async function 尝试读取框架库(引擎: 浏览器测试引擎): Promise<框架库快照 | undefined> {
+export async function 尝试读取框架库(引擎: 离线测试引擎): Promise<框架库快照 | undefined> {
   try {
     return await 读取框架库(引擎)
   } catch {
@@ -159,7 +178,7 @@ export async function 尝试读取框架库(引擎: 浏览器测试引擎): Prom
 
 export type 页面状态 = { 地址: string; 被启动器控制: boolean; 有登录令牌: boolean; 注册数: number }
 
-export async function 读取页面状态(引擎: 浏览器测试引擎): Promise<页面状态> {
+export async function 读取页面状态(引擎: 离线测试引擎): Promise<页面状态> {
   return await 在页面求值(
     引擎,
     `async (_元素, 令牌键) => ({
@@ -179,12 +198,7 @@ export function 解析地址中的版本(地址: string): string | undefined {
 }
 
 /** 写入升级意图并跳转到升级页 (与 离线管理器.升级 一致) */
-export async function 发起升级(
-  引擎: 浏览器测试引擎,
-  站点根: string,
-  目标版本: string,
-  空数据库: boolean,
-): Promise<void> {
+export async function 发起升级(引擎: 离线测试引擎, 站点根: string, 目标版本: string, 空数据库: boolean): Promise<void> {
   await 在页面求值(
     引擎,
     `(_元素, 参数) => {
@@ -201,7 +215,7 @@ export async function 发起升级(
 }
 
 /** 写入回退意图并跳转到恢复页 (与 离线管理器.回退 一致) */
-export async function 发起回退(引擎: 浏览器测试引擎, 站点根: string, 槽id: string): Promise<void> {
+export async function 发起回退(引擎: 离线测试引擎, 站点根: string, 槽id: string): Promise<void> {
   await 在页面求值(
     引擎,
     `(_元素, 参数) => {
@@ -217,13 +231,13 @@ export async function 发起回退(引擎: 浏览器测试引擎, 站点根: str
 }
 
 /** 打开一个同源弹窗 (第二个标签页). 弹窗在主页面跳转后仍然存活, 之后用同名 window.open('', 名称) 取回句柄 */
-export async function 打开弹窗(引擎: 浏览器测试引擎, 名称: string, 地址: string): Promise<void> {
+export async function 打开弹窗(引擎: 离线测试引擎, 名称: string, 地址: string): Promise<void> {
   await 在页面求值(引擎, `(_元素, 参数) => window.open(参数.地址, 参数.名称) !== null`, z.literal(true), { 名称, 地址 })
 }
 
 /** 在已打开的弹窗里执行函数源码 (无参), 返回可序列化的结果. 弹窗不存在时返回 undefined */
 export async function 弹窗求值<T>(
-  引擎: 浏览器测试引擎,
+  引擎: 离线测试引擎,
   名称: string,
   函数源码: string,
   模式: z.ZodType<T>,
@@ -248,12 +262,12 @@ export async function 弹窗求值<T>(
   return 模式.parse(结果)
 }
 
-export async function 取弹窗版本(引擎: 浏览器测试引擎, 名称: string): Promise<string | undefined> {
+export async function 取弹窗版本(引擎: 离线测试引擎, 名称: string): Promise<string | undefined> {
   let 地址 = await 读取弹窗地址(引擎, 名称)
   return 地址 === undefined ? undefined : 解析地址中的版本(地址)
 }
 
-export async function 读取弹窗地址(引擎: 浏览器测试引擎, 名称: string): Promise<string | undefined> {
+export async function 读取弹窗地址(引擎: 离线测试引擎, 名称: string): Promise<string | undefined> {
   return await 弹窗求值(引擎, 名称, `() => location.href`, z.string())
 }
 
@@ -267,7 +281,7 @@ export let 读取遮罩文字源码 = `() => {
   return 结果
 }`
 
-export async function 读取运行锁持有数(引擎: 浏览器测试引擎): Promise<number> {
+export async function 读取运行锁持有数(引擎: 离线测试引擎): Promise<number> {
   return await 在页面求值(
     引擎,
     `async (_元素, 锁名) => {
@@ -280,7 +294,7 @@ export async function 读取运行锁持有数(引擎: 浏览器测试引擎): P
 }
 
 /** 让一个同源 about:blank 弹窗永久持有运行锁 (shared), 且不响应 "请退出" (模拟卡死的页面) */
-export async function 打开占锁弹窗(引擎: 浏览器测试引擎, 名称: string): Promise<void> {
+export async function 打开占锁弹窗(引擎: 离线测试引擎, 名称: string): Promise<void> {
   await 在页面求值(
     引擎,
     `(_元素, 参数) => {
@@ -297,7 +311,7 @@ export async function 打开占锁弹窗(引擎: 浏览器测试引擎, 名称: 
 }
 
 /** 取走页面里捕获到的下载文件 (恢复页导出备份, 诊断包等) */
-export async function 取下载文件(引擎: 浏览器测试引擎, 文件名前缀: string): Promise<Buffer> {
+export async function 取下载文件(引擎: 离线测试引擎, 文件名前缀: string): Promise<Buffer> {
   let 下载们 = z.array(z.object({ 文件名: z.string(), base64: z.string() }).strict())
   let 结果: Buffer | undefined
   await 引擎.断言
@@ -316,11 +330,23 @@ export async function 取下载文件(引擎: 浏览器测试引擎, 文件名�
 }
 
 /** 把某个版本缓存里的几个页面换成永远不会启动业务代码的空白页 (模拟业务版本坏了) */
-export async function 损坏版本缓存里的页面(引擎: 浏览器测试引擎, 版本: string, 页面们: string[]): Promise<number> {
+export async function 损坏版本缓存里的页面(引擎: 离线测试引擎, 版本: string, 页面们: string[]): Promise<number> {
   return await 在页面求值(
     引擎,
     `async (_元素, 参数) => {
-      let 缓存 = await caches.open(参数.缓存名)
+      // 版本缓存名以版本登记里的 cacheName 为准
+      let 库 = await new Promise((完成, 失败) => {
+        let 请求 = indexedDB.open(参数.库名)
+        请求.onsuccess = () => 完成(请求.result)
+        请求.onerror = () => 失败(请求.error)
+      })
+      let 登记 = await new Promise((完成, 失败) => {
+        let 取 = 库.transaction('versions', 'readonly').objectStore('versions').get(参数.版本)
+        取.onsuccess = () => 完成(取.result)
+        取.onerror = () => 失败(取.error)
+      })
+      库.close()
+      let 缓存 = await caches.open(登记.cacheName)
       let 数量 = 0
       for (let 请求 of await 缓存.keys()) {
         if (!参数.页面们.some((页面) => 请求.url.endsWith('/v/' + 参数.版本 + '/' + 页面))) continue
@@ -330,6 +356,15 @@ export async function 损坏版本缓存里的页面(引擎: 浏览器测试引�
       return 数量
     }`,
     z.number(),
-    { 缓存名: `${项目标识}-app-${版本}`, 版本, 页面们 },
+    { 库名: `${项目标识}-offline`, 版本, 页面们 },
   )
+}
+
+/** 缓存名列表里属于某个版本的版本缓存 (新旧两种命名: <项目标识>-app-<版本> 和带生成 id 的 <项目标识>-app-<版本>-<id>); 不给版本则返回全部版本缓存 */
+export function 筛选版本缓存(缓存名们: string[], 版本?: string): string[] {
+  let 模式 = new RegExp(
+    `^${项目标识}-app-${版本 === undefined ? '\\d+\\.\\d+\\.\\d+' : 版本.replaceAll('.', '\\.')}(?:-[0-9a-f]{32})?$`,
+    'u',
+  )
+  return 缓存名们.filter((名): boolean => 模式.test(名)).sort()
 }

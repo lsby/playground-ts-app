@@ -1,6 +1,7 @@
 import { 启动成功事件名 } from '../offline-protocol'
+import { 生成运行锁脚本 } from './launcher-run-lock-script'
 
-// 健康提示脚本: 注入到返回给导航请求的业务版本 HTML 开头. 不依赖任何业务代码, 原生 JS.
+// 健康提示脚本 (同时负责注入运行锁引导脚本, 见 launcher-run-lock-script.ts): 注入到返回给导航请求的业务版本 HTML 开头. 不依赖任何业务代码, 原生 JS.
 // __RECOVERY_URL__ 与 __EVENT_NAME__ 在生成时替换. 脚本里的非 ASCII 字符会转成 \uXXXX, 避免字符集问题
 let 健康脚本模板 = `(function () {
   var recoveryUrl = __RECOVERY_URL__;
@@ -124,6 +125,7 @@ export function 注入健康脚本(html: string, 恢复页地址: string): strin
   let 插入位置 = 头部.index + 头部[0].length
   let 字符集 = /^\s*<meta\s+charset=[^>]*>/iu.exec(html.slice(插入位置))
   if (字符集 !== null) 插入位置 += 字符集[0].length
-  let 脚本 = `<script>${生成健康脚本(恢复页地址)}</script>`
+  // 运行锁引导脚本在前: 它必须先于健康脚本和任何业务脚本执行
+  let 脚本 = `<script>${转为ASCII(生成运行锁脚本())}</script><script>${生成健康脚本(恢复页地址)}</script>`
   return html.slice(0, 插入位置) + 脚本 + html.slice(插入位置)
 }

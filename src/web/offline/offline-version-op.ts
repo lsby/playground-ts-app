@@ -56,3 +56,19 @@ export function 广播操作取消(
     message: 说明,
   })
 }
+
+/**
+ * 提交之后的收尾步骤 (清除登录令牌, 广播, 写日志等) 的统一包装. 提交事务一旦成功, 新状态就已经生效: 收尾失败只记日志,
+ * 绝不能抛出到调用方的 "提交前失败" 分支里去回滚, 删除新槽或把整个操作报告为失败.
+ * 返回失败说明 (成功时 undefined), 调用方可附在结果说明里; 令牌等收尾由下次启动时的令牌代数检查补上
+ */
+export async function 执行提交后收尾(名称: string, 步骤: () => void | Promise<void>): Promise<string | undefined> {
+  try {
+    await 步骤()
+    return undefined
+  } catch (错误) {
+    let 说明 = `${名称}失败 (操作已提交, 不受影响): ${错误 instanceof Error ? 错误.message : String(错误)}`
+    console.error(说明, 错误)
+    return 说明
+  }
+}

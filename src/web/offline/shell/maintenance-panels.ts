@@ -7,12 +7,13 @@ import {
   框架库键,
   版本登记模式,
 } from '../../../model/offline-version/offline-version'
-import { 登录令牌存储键 } from '../../global/manager/api-token-key'
+import { 清除本机登录令牌存储 } from '../../global/manager/api-token-key'
 import { 创建元素 } from '../../global/tools/create-element'
 import { 格式化文件大小 } from '../../global/tools/format-file-size'
 import { 核对版本缓存 } from '../offline-cache-check'
 import { 读取槽数据库大小 } from '../offline-slot-file'
 import { 事务操作, 离线存储 } from '../offline-store'
+import { 执行提交后收尾 } from '../offline-version-op'
 import { 运行JS脚本 } from './js-runner'
 import { 外壳SQLite客户端 } from './shell-sqlite-client'
 import { 创建危险按钮, 创建按钮, 创建次要按钮, 创建段落, 创建表格 } from './shell-ui'
@@ -194,10 +195,8 @@ async function 收集记录项(存储: 离线存储): Promise<记录项[]> {
                 ? `版本 ${新值.version} 没有登记`
                 : undefined
         return {
-          操作: [
-            { 仓库: 'kv', 类型: '写入', 键: 框架库键.当前指针, 值: 新值 },
-            { 仓库: 'kv', 类型: '写入', 键: 框架库键.待清除登录令牌, 值: true },
-          ],
+          // 指针记录被改写: switchedAt 取现在, 作为新的令牌代数
+          操作: [{ 仓库: 'kv', 类型: '写入', 键: 框架库键.当前指针, 值: { ...新值, switchedAt: Date.now() } }],
           切换指针: true,
           提醒,
         }
@@ -272,9 +271,14 @@ export async function 创建记录面板(上下文: 维护上下文): Promise<HT
       await 上下文.确保快照()
       上下文.标记有写入()
       await 上下文.存储.提交事务(事务操作列表)
-      if (切换指针 === true) localStorage.removeItem(登录令牌存储键)
+      // 已提交: 令牌清除放在收尾区, 失败只记日志
+      let 收尾说明 = 切换指针 === true ? await 执行提交后收尾('清除本机登录令牌', 清除本机登录令牌存储) : undefined
       显示文字(结果区, `${操作}完成. 重新打开本面板可以看到最新状态`, false)
-      await 上下文.记录(`${操作}记录`, `${项.标签}: ${输入.value.replaceAll(/\s+/gu, ' ').slice(0, 300)}`, true)
+      await 上下文.记录(
+        `${操作}记录`,
+        `${项.标签}: ${输入.value.replaceAll(/\s+/gu, ' ').slice(0, 300)}${收尾说明 === undefined ? '' : `. ${收尾说明}`}`,
+        true,
+      )
     } catch (错误) {
       显示文字(结果区, `${操作}失败: ${取说明(错误)}`, true)
       await 上下文.记录(`${操作}记录`, `${项.标签}: ${取说明(错误)}`, false)

@@ -8,7 +8,7 @@ import { 错误提示 } from '../manager/toast-manager'
 import { 是中止错误, 等待可取消任务 } from '../tools/abort'
 import { 脱敏请求头, 获得请求体摘要, 获得错误摘要 } from './api-log'
 import { 是标准接口响应, 解析接口响应 } from './api-response'
-import { 登录令牌存储键 } from './api-token-key'
+import { 清除本机登录令牌存储, 登录令牌代数存储键, 登录令牌存储键 } from './api-token-key'
 
 export { 登录令牌存储键 } from './api-token-key'
 export type API请求选项 = { 信号?: AbortSignal }
@@ -54,6 +54,8 @@ export class API管理器类 {
   private token: string | null = null
   // 离线版本框架在令牌被使用前需要完成的检查 (例如切换版本后清除令牌), 请求读取令牌前先等待它们
   private 启动前置任务: Promise<void> = Promise.resolve()
+  // 令牌代数提供者 (离线版本框架注册): 返回当前指针的 switchedAt. 没有注册 (普通 Web, 没有启动器控制) 时不记录代数
+  private 令牌代数提供者: (() => Promise<number | undefined>) | undefined
   public constructor() {
     let storedToken = localStorage.getItem(this.本地存储名称)
     if (storedToken !== null) this.token = storedToken
@@ -64,16 +66,32 @@ export class API管理器类 {
     this.启动前置任务 = Promise.all([this.启动前置任务, 任务]).then((): void => undefined)
   }
 
+  /** 注册令牌代数提供者. 之后每次写入令牌都同时记下它返回的代数 */
+  public 设置令牌代数提供者(提供者: () => Promise<number | undefined>): void {
+    this.令牌代数提供者 = 提供者
+  }
+
   public async 设置token(token: string): Promise<void> {
     // 启动前置任务可能会清除令牌 (离线版本切换后), 必须先等它完成, 否则会清掉刚登录得到的新令牌
     await this.启动前置任务
+    let 代数 = await this.令牌代数提供者?.()
     this.token = token
     localStorage.setItem(this.本地存储名称, token)
+    if (代数 !== undefined) localStorage.setItem(登录令牌代数存储键, String(代数))
   }
   public 清除token(): Promise<void> {
     this.token = null
-    localStorage.removeItem(this.本地存储名称)
+    清除本机登录令牌存储()
     return Promise.resolve()
+  }
+
+  /** 令牌存在 (本页内存或 localStorage), 且它的代数与给定的当前代数不同时清除. 返回是否清除了. 离线版本框架用 */
+  public 清除过期令牌(当前代数: number): boolean {
+    let 有令牌 = this.token !== null || localStorage.getItem(this.本地存储名称) !== null
+    if (有令牌 === false || localStorage.getItem(登录令牌代数存储键) === String(当前代数)) return false
+    this.token = null
+    清除本机登录令牌存储()
+    return true
   }
 
   public 已设置token(): boolean {

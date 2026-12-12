@@ -19,23 +19,24 @@ export function 开始维护会话(): Promise<维护会话> {
     let 结束信号 = new Promise<void>((完成) => {
       触发结束 = 完成
     })
-    let 整体 = 持有版本操作锁((): Promise<void> =>
-      独占运行锁并执行(频道, 会话id, async (): Promise<void> => {
-        resolve({
-          id: 会话id,
-          结束: async (要求刷新, 当前版本): Promise<void> => {
-            if (要求刷新 === true && 当前版本 !== undefined)
-              广播升级消息(频道, { type: '版本已切换', version: 当前版本 })
-            else 广播操作取消(频道, 会话id, undefined, '维护台已退出')
-            触发结束()
-            await 整体.then(
-              () => undefined,
-              () => undefined,
-            )
-          },
-        })
-        await 结束信号
-      }),
+    let 整体 = 持有版本操作锁(
+      (): Promise<void> =>
+        独占运行锁并执行(频道, 会话id, async (): Promise<void> => {
+          resolve({
+            id: 会话id,
+            结束: async (要求刷新, 当前版本): Promise<void> => {
+              if (要求刷新 === true && 当前版本 !== undefined)
+                广播升级消息(频道, { type: '版本已切换', version: 当前版本 })
+              else 广播操作取消(频道, 会话id, undefined, '维护台已退出')
+              触发结束()
+              await 整体.then(
+                () => undefined,
+                () => undefined,
+              )
+            },
+          })
+          await 结束信号
+        }),
     )
     整体.then((结果): void => {
       频道.close()

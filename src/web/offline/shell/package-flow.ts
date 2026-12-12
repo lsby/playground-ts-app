@@ -17,7 +17,7 @@ import {
   版本清单,
   版本清单模式,
   版本登记,
-  版本缓存名,
+  生成版本缓存名,
 } from '../../../model/offline-version/offline-version'
 import { 核对版本缓存, 版本缓存地址 } from '../offline-cache-check'
 import { 读取签名公钥列表 } from '../offline-config'
@@ -25,15 +25,20 @@ import { 计算sha256, 验证签名 } from '../offline-crypto'
 import { 记录维护操作 } from '../offline-maintenance-log'
 import { 升级频道名 } from '../offline-protocol'
 import { 离线存储 } from '../offline-store'
-import { 广播操作取消, 持有版本操作锁, 版本操作被占用提示, 独占运行锁并执行 } from '../offline-version-op'
+import {
+  广播操作取消,
+  执行提交后收尾,
+  持有版本操作锁,
+  版本操作被占用提示,
+  独占运行锁并执行,
+} from '../offline-version-op'
 import { 检查剩余空间 } from './backup-flow'
 
 // 离线安装包安装 (恢复页): 走与在线安装相同的校验 (签名, 清单, 逐文件大小与 sha256), 另加平台检查.
-// 全部校验通过后才写入. 新版本直接写入版本缓存再登记; 已登记的版本视为修复: 先写临时缓存, 再覆盖, 最后在一个事务里更新登记, 临时缓存最后删除
+// 全部校验通过后才写入. 新装和修复走同一种方式: 写入一个新的, 不可变命名的缓存 (带生成 id), 与清单逐文件核对完整后,
+// 在一个事务里写入 (或改写) 版本登记里的 cacheName, 提交之后才删除旧缓存. 提交之前任何时刻中断, 登记和它指向的旧缓存都原样不动
 
 export let 安装包操作名 = '安装离线安装包'
-// 临时缓存不用版本缓存的命名, 启动器清理残留缓存时不会误碰, 也不会被当成版本
-export let 临时缓存前缀 = `${项目标识}-pkgtmp-`
 
 let 内容类型表: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -214,24 +219,10 @@ async function 写入缓存(
   }
 }
 
-/** 修复: 把临时缓存里的全部文件覆盖到版本缓存. 文件都已校验并完整写入临时缓存, 覆盖不会因为空间或内容问题半途失败 */
-async function 覆盖版本缓存(临时缓存名: string, 目标缓存名: string): Promise<void> {
-  let 临时 = await caches.open(临时缓存名)
-  let 目标 = await caches.open(目标缓存名)
-  for (let 请求 of await 临时.keys()) {
-    let 响应 = await 临时.match(请求)
-    if (响应 === undefined) throw new Error(`临时缓存缺少文件: ${请求.url}`)
-    await 目标.put(请求, 响应)
-  }
-}
-
 export type 安装包安装结果 =
-  { 结果: '成功'; 说明: string } | { 结果: '被占用'; 说明: string } | { 结果: '失败'; 说明: string }
-
-/** 清理上次中断留下的临时缓存. 调用方应持有版本操作锁 */
-async function 清理临时缓存(): Promise<void> {
-  for (let 名称 of await caches.keys()) if (名称.startsWith(临时缓存前缀) === true) await caches.delete(名称)
-}
+  | { 结果: '成功'; 说明: string }
+  | { 结果: '被占用'; 说明: string }
+  | { 结果: '失败'; 说明: string }
 
 export async function 安装安装包(
   预检: 安装包预检结果,
@@ -246,47 +237,48 @@ export async function 安装安装包(
       let 操作id = crypto.randomUUID()
       let 需要独占 = false
       try {
-        await 清理临时缓存()
         let 空间问题 = await 检查剩余空间(预检.总大小 * 2)
         if (空间问题 !== undefined) throw new Error(空间问题)
         let 已登记 = await 存储.读版本登记(预检.版本)
         let 指针 = await 存储.读当前指针()
         // 修复正在使用的版本时, 其他页面可能正在读这份缓存, 先让它们退出
         需要独占 = 已登记 !== undefined && 指针?.version === 预检.版本
-        let 缓存名 = 版本缓存名(项目标识, 预检.版本)
         let 写入任务 = async (): Promise<string> => {
+          // 每次安装或修复都用新缓存名. 旧缓存 (修复时) 在提交之前原样保留, 提交失败也不受影响
+          let 新缓存名 = 生成版本缓存名(项目标识, 预检.版本)
           let 新登记: 版本登记 = {
             version: 预检.版本,
             installedAt: 已登记?.installedAt ?? Date.now(),
             manifest: 预检.清单,
             verified: true,
+            cacheName: 新缓存名,
           }
-          if (已登记 === undefined) {
-            try {
-              await 写入缓存(预检, 缓存名, 作用域, 报告)
-              报告('正在写入登记记录...')
-              await 存储.提交事务([{ 仓库: 'versions', 类型: '写入', 值: 新登记 }])
-            } catch (错误) {
-              await caches.delete(缓存名)
-              throw 错误
-            }
-            return `已安装版本 ${预检.版本}`
-          }
-          let 临时缓存名 = `${临时缓存前缀}${crypto.randomUUID()}`
           try {
-            await 写入缓存(预检, 临时缓存名, 作用域, 报告)
-            报告('正在替换版本缓存...')
-            await 覆盖版本缓存(临时缓存名, 缓存名)
+            await 写入缓存(预检, 新缓存名, 作用域, 报告)
+            报告('正在核对新缓存...')
+            let 核对 = await 核对版本缓存(作用域, 新登记)
+            if (核对.结果 !== '一致') throw new Error(`新缓存核对未通过, 未登记: ${核对.问题.join('; ')}`)
+            报告('正在写入登记记录...')
             await 存储.提交事务([{ 仓库: 'versions', 类型: '写入', 值: 新登记 }])
-          } finally {
-            await caches.delete(临时缓存名)
+          } catch (错误) {
+            // 登记没有写成, 新缓存不被任何记录引用
+            await caches.delete(新缓存名)
+            throw 错误
           }
-          let 核对 = await 核对版本缓存(作用域, 新登记)
-          if (核对.结果 !== '一致') throw new Error(`替换后的缓存核对未通过: ${核对.问题.join('; ')}`)
-          return `已修复版本 ${预检.版本}, 缓存已替换并核对一致`
+          // 已提交: 以下是收尾区, 失败只在说明里提示 (旧缓存没人引用, 启动器的残留清理会收走)
+          if (已登记 === undefined) return `已安装版本 ${预检.版本}`
+          let 旧缓存说明 = ''
+          try {
+            await caches.delete(已登记.cacheName)
+          } catch (错误) {
+            旧缓存说明 = `, 但旧缓存 ${已登记.cacheName} 没能删除 (${取说明(错误)}), 稍后会被清理`
+          }
+          return `已修复版本 ${预检.版本}, 新缓存已核对一致并登记${旧缓存说明}`
         }
         let 说明 = 需要独占 ? await 独占运行锁并执行(频道, 操作id, 写入任务) : await 写入任务()
-        if (需要独占 === true) 广播操作取消(频道, 操作id, undefined, '安装包修复已完成')
+        // 写入任务已提交. 通知页面解冻属于收尾, 失败不能把已生效的安装报告为失败
+        if (需要独占 === true)
+          await 执行提交后收尾('通知页面解冻', (): void => 广播操作取消(频道, 操作id, undefined, '安装包修复已完成'))
         await 记录维护操作(存储, 安装包操作名, `${摘要}: ${说明}`, true)
         return { 结果: '成功', 说明 }
       } catch (错误) {

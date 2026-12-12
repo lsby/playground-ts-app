@@ -1,5 +1,5 @@
 import { 项目标识 } from '../../../app/meta-info'
-import { 备份文件扩展名, 版本号模式 } from '../../../model/offline-version/offline-version'
+import { 备份文件扩展名, 检查备份迁移兼容, 版本号模式 } from '../../../model/offline-version/offline-version'
 import { 备份文件名, 编码备份, 解析备份 } from '../offline-backup'
 import { 删除槽数据库 } from '../offline-slot-file'
 import { 离线存储 } from '../offline-store'
@@ -10,7 +10,9 @@ import { 外壳SQLite客户端, 外壳SQLite错误 } from './shell-sqlite-client
 // 导入只能得到一个新槽, 不覆盖任何现有数据
 
 export type 导出结果 =
-  { 结果: '成功'; 文件名: string; 内容: Blob } | { 结果: '被占用'; 说明: string } | { 结果: '失败'; 说明: string }
+  | { 结果: '成功'; 文件名: string; 内容: Blob }
+  | { 结果: '被占用'; 说明: string }
+  | { 结果: '失败'; 说明: string }
 
 export type 导入结果 =
   | { 结果: '成功'; 新槽id: string; 版本: string; 文件大小: number }
@@ -83,12 +85,13 @@ export async function 导入备份(文件内容: ArrayBuffer): Promise<导入结
           结果: '拒绝',
           说明: `备份绑定的版本 ${头.version} 没有安装在本机 (可能已被删除), 无法导入. 请先用离线安装包安装该版本`,
         }
-      let 超前迁移 = 头.migrations.filter((名称) => 名称 > 登记.manifest.latestMigration)
-      if (超前迁移.length !== 0)
-        return {
-          结果: '拒绝',
-          说明: `备份的数据库含有版本 ${头.version} 不认识的迁移 (${超前迁移.join(', ')}), 备份文件与版本不匹配`,
-        }
+      // 先按文件头里的迁移名核对 (名称必须在目标版本的迁移链里, 且构成链的前缀); 导入后再按数据库里的真实记录 (含校验和) 核对一次
+      let 迁移问题 = 检查备份迁移兼容(
+        头.migrations.map((名称) => ({ name: 名称 })),
+        登记.manifest,
+        头.version,
+      )
+      if (迁移问题 !== undefined) return { 结果: '拒绝', 说明: 迁移问题 }
       let 空间问题 = await 检查剩余空间(数据库字节.byteLength * 2)
       if (空间问题 !== undefined) return { 结果: '拒绝', 说明: 空间问题 }
 
@@ -101,6 +104,8 @@ export async function 导入备份(文件内容: ArrayBuffer): Promise<导入结
         if (摘要.完整性问题 !== undefined) throw new Error(`导入后的数据库未通过完整性检查: ${摘要.完整性问题}`)
         if (JSON.stringify(摘要.迁移名列表) !== JSON.stringify(头.migrations))
           throw new Error('备份文件头中的迁移记录与数据库实际内容不一致')
+        let 校验和问题 = 检查备份迁移兼容(摘要.迁移列表, 登记.manifest, 头.version)
+        if (校验和问题 !== undefined) throw new Error(校验和问题)
         await 存储.提交事务([
           {
             仓库: 'slots',

@@ -1,6 +1,5 @@
-import { 项目标识 } from '../../app/meta-info'
 import { 缓存核对结果 } from '../../model/offline-version/offline-maintenance'
-import { 版本登记, 版本目录, 版本缓存名 } from '../../model/offline-version/offline-version'
+import { 版本登记, 版本目录 } from '../../model/offline-version/offline-version'
 import { 计算sha256 } from './offline-crypto'
 
 // 逐个文件核对版本缓存和登记清单是否一致 (大小和 sha256). 诊断包与维护台共用
@@ -22,18 +21,15 @@ export function 版本缓存地址(作用域: string, 版本: string, 路径: st
 }
 
 export async function 核对版本缓存(作用域: string, 登记: 版本登记): Promise<缓存核对> {
-  let 缓存名 = 版本缓存名(项目标识, 登记.version)
+  let 缓存名 = 登记.cacheName
   let 文件列表 = 登记.manifest.files
   if ((await caches.has(缓存名)) === false)
     return {
       结果: '缺失',
       问题: [`版本缓存 ${缓存名} 不存在`],
-      文件: 文件列表.map((文件): 文件核对 => ({
-        path: 文件.path,
-        期望大小: 文件.size,
-        状态: '缺失',
-        说明: '缓存不存在',
-      })),
+      文件: 文件列表.map(
+        (文件): 文件核对 => ({ path: 文件.path, 期望大小: 文件.size, 状态: '缺失', 说明: '缓存不存在' }),
+      ),
       多余文件: [],
     }
   let 缓存 = await caches.open(缓存名)

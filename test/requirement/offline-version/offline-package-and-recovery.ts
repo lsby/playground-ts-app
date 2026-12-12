@@ -21,6 +21,7 @@ import {
 } from '../../requirement-support/offline-version/offline-test-flow'
 import {
   损坏版本缓存里的页面,
+  筛选版本缓存,
   解析地址中的版本,
   读取框架库,
 } from '../../requirement-support/offline-version/offline-test-page'
@@ -93,7 +94,7 @@ let 业务流程 = new 流程<状态>({
       核对(
         提交附件,
         '没有登记 1.1.0 也没有它的缓存',
-        { 版本们: 库.版本们, 缓存: 库.缓存名们.filter((名): boolean => 名.endsWith('-app-1.1.0')) },
+        { 版本们: 库.版本们, 缓存: 筛选版本缓存(库.缓存名们, '1.1.0') },
         { 版本们: ['1.0.0'], 缓存: [] },
       )
     }),

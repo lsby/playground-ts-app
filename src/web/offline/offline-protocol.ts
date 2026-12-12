@@ -74,6 +74,12 @@ export let 升级锁名 = `${项目标识}-offline-upgrade`
 // 运行锁: 每个业务标签页以 shared 持有, 升级页以 exclusive 请求
 export let 运行锁名 = `${项目标识}-offline-running`
 export let 独占运行锁超时毫秒 = 10000
+// 启动器注入到业务 HTML 最前面的内联脚本在任何业务脚本之前以 shared 模式取得运行锁, 并把控制句柄挂在 window 的这个属性上.
+// 离线管理器初始化时接管句柄 (而不是重新申请), 接管之前的 "请退出" 等消息由内联脚本自己响应
+export let 运行锁控制句柄名 = '__offlineRunLock'
+// markReady: 接管时锁不在手上 (还在排队) 的情况下, 接管方取得锁并核对页面版本后调用, 放行等待中的本地接口
+export type 运行锁接管结果 = { held: boolean; release: () => void; markReady: () => void }
+export type 运行锁控制句柄 = { ready: Promise<void>; takeOver: () => 运行锁接管结果 }
 export let 升级页文件名 = 'upgrade.html'
 // 校验模式: 升级页在隐藏 iframe 中打开新版本, 地址带升级日志 id
 export let 校验查询参数名 = 'offline-verify'

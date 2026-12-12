@@ -96,6 +96,31 @@ export async function 校验数据库完整性(数据库: Kysely<DB>): Promise<v
   if (问题 !== undefined) throw new 升级校验错误('必然性', 问题)
 }
 
+// 心跳间隔必须明显小于升级页的阶段超时 (见 upgrade-flow.ts 的 校验阶段超时毫秒)
+let 校验心跳间隔毫秒 = 3000
+
+/**
+ * 校验模式下, 复制数据库, 迁移, 完整性检查都可能很久 (大数据库). 期间定期把心跳时间写进升级日志, 升级页看到心跳在更新就不会把
+ * "耗时较长" 误判成自检超时. 心跳写入串行, 停止时等待最后一次写入完成
+ */
+export function 开始校验心跳(存储: 离线存储, 日志id: string): { 停止: () => Promise<void> } {
+  let 最近写入: Promise<unknown> = Promise.resolve()
+  let 定时器 = setInterval((): void => {
+    最近写入 = 最近写入
+      .then(() => 存储.更新升级日志(日志id, (旧) => ({ ...旧, progressAt: Date.now() })))
+      .catch((错误: unknown): void => {
+        // 日志被清理 (升级页已放弃) 时写不进去, 但不能吞掉
+        console.error('写入升级校验心跳失败', 错误)
+      })
+  }, 校验心跳间隔毫秒)
+  return {
+    停止: async (): Promise<void> => {
+      clearInterval(定时器)
+      await 最近写入
+    },
+  }
+}
+
 export async function 标记已迁移(存储: 离线存储, 日志id: string): Promise<void> {
   await 存储.更新升级日志(日志id, (旧) => ({ ...旧, stage: '已迁移' }))
 }

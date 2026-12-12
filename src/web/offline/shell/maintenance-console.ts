@@ -1,8 +1,9 @@
 import { 项目标识 } from '../../../app/meta-info'
-import { 登录令牌存储键 } from '../../global/manager/api-token-key'
+import { 清除本机登录令牌存储 } from '../../global/manager/api-token-key'
 import { 创建元素 } from '../../global/tools/create-element'
 import { 记录维护操作 } from '../offline-maintenance-log'
 import { 离线存储 } from '../offline-store'
+import { 执行提交后收尾 } from '../offline-version-op'
 import { 创建SQL面板, 创建日志面板, 创建缓存面板, 创建记录面板, 创建高级面板, 维护上下文 } from './maintenance-panels'
 import { 开始维护会话, 维护会话 } from './maintenance-session'
 import { 外壳SQLite客户端 } from './shell-sqlite-client'
@@ -143,9 +144,10 @@ async function 运行维护台(
     )
       return
     await 存储.提交事务(切换指针操作(槽))
-    localStorage.removeItem(登录令牌存储键)
+    // 已提交: 先标记有写入, 令牌清除放在收尾区, 失败只记日志 (令牌代数会在下次启动时补清)
     有写入 = true
-    await 记录('撤回', `指针已切回快照槽 ${槽.id}`, true)
+    let 收尾说明 = await 执行提交后收尾('清除本机登录令牌', 清除本机登录令牌存储)
+    await 记录('撤回', [`指针已切回快照槽 ${槽.id}`, ...(收尾说明 === undefined ? [] : [收尾说明])].join('. '), true)
     快照槽id = undefined
     渲染状态()
     await 显示面板(当前面板)

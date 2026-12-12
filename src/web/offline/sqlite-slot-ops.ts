@@ -77,6 +77,12 @@ export async function 导出数据库文件(文件名: string): Promise<Uint8Arr
   }
 }
 
+function 字节内容相同(甲: Uint8Array, 乙: Uint8Array): boolean {
+  if (甲.byteLength !== 乙.byteLength) return false
+  for (let 序号 = 0; 序号 < 甲.byteLength; 序号++) if (甲[序号] !== 乙[序号]) return false
+  return true
+}
+
 /** 把整库字节作为已有数据库导入新文件 (目标文件必须不存在或为空) */
 export async function 导入数据库文件(目标文件名: string, 字节: Uint8Array<ArrayBuffer>): Promise<void> {
   let 步骤 = '导入到新数据库'
@@ -84,6 +90,14 @@ export async function 导入数据库文件(目标文件名: string, 字节: Uin
     let 目标 = await 打开数据库核心(目标文件名, withExistDB(创建页对齐流(字节)))
     步骤 = '关闭新数据库'
     await close(目标)
+    // 页对齐流依赖 @subframe7536/sqlite-wasm 的内部读取方式 (package.json 中钉死版本). 为防依赖行为变化导致静默写坏,
+    // 导入后重新导出并与原字节逐字节比对, 不一致即失败
+    步骤 = '核对新数据库'
+    let 回读 = await 导出数据库文件(目标文件名)
+    if (字节内容相同(回读, 字节) === false)
+      throw new Error(
+        `导入后的数据库与原数据不一致 (原 ${String(字节.byteLength)} 字节, 回读 ${String(回读.byteLength)} 字节)`,
+      )
   } catch (错误) {
     if (是空间不足(错误) === true) throw 错误
     throw new Error(`${步骤}失败: ${错误 instanceof Error ? 错误.message : String(错误)}`, { cause: 错误 })
@@ -109,6 +123,8 @@ export function 评估完整性结果(完整性行: unknown, 外键违规数: nu
 export type 槽摘要 = {
   // _prisma_migrations 中已完成且未回滚的迁移名, 按开始时间排序
   迁移名列表: string[]
+  // 同一批迁移的名称与校验和 (导入备份时与目标版本的迁移列表核对)
+  迁移列表: Array<{ name: string; checksum: string }>
   // 完整性检查发现的问题; undefined 表示通过
   完整性问题: string | undefined
 }
@@ -120,16 +136,20 @@ export async function 读取槽摘要(文件名: string): Promise<槽摘要> {
     let 表 = await query(核心, `SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_prisma_migrations'`)
     if (表.length === 0) throw new Error('数据库中没有迁移记录表 _prisma_migrations')
     let 迁移行 = z
-      .array(z.object({ migration_name: z.string().min(1) }).strict())
+      .array(z.object({ migration_name: z.string().min(1), checksum: z.string() }).strict())
       .parse(
         await query(
           核心,
-          'SELECT migration_name FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY started_at',
+          'SELECT migration_name, checksum FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY started_at, rowid',
         ),
       )
     let 完整性行 = await query(核心, 'PRAGMA integrity_check')
     let 外键行 = await query(核心, 'PRAGMA foreign_key_check')
-    return { 迁移名列表: 迁移行.map((行) => 行.migration_name), 完整性问题: 评估完整性结果(完整性行, 外键行.length) }
+    return {
+      迁移名列表: 迁移行.map((行) => 行.migration_name),
+      迁移列表: 迁移行.map((行) => ({ name: 行.migration_name, checksum: 行.checksum })),
+      完整性问题: 评估完整性结果(完整性行, 外键行.length),
+    }
   } finally {
     await close(核心)
   }

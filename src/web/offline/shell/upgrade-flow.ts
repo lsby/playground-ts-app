@@ -8,7 +8,7 @@ import {
   版本号,
   版本目录,
 } from '../../../model/offline-version/offline-version'
-import { 登录令牌存储键 } from '../../global/manager/api-token-key'
+import { 清除本机登录令牌存储 } from '../../global/manager/api-token-key'
 import { 请求启动器 } from '../offline-channel'
 import {
   升级失败日志前缀,
@@ -22,7 +22,7 @@ import {
 } from '../offline-protocol'
 import { 清理遗留升级 } from '../offline-recovery'
 import { 离线存储 } from '../offline-store'
-import { 广播升级消息, 广播操作取消, 独占运行锁并执行, 独占运行锁超时错误 } from '../offline-version-op'
+import { 广播升级消息, 广播操作取消, 执行提交后收尾, 独占运行锁并执行, 独占运行锁超时错误 } from '../offline-version-op'
 import { 创建隐藏校验框架 } from './upgrade-iframe'
 
 // 升级页的编排: 抢升级锁 -> 清理遗留 -> 下载 -> 独占 -> 校验 (预演迁移 + 启动验证) -> 提交.
@@ -115,9 +115,10 @@ async function 推进阶段上下文已下载(上下文: 流程上下文, 日志
   通知阶段(上下文, 日志)
 }
 
-/** 等待校验页完成: 日志阶段到已迁移, 且新版本页面报告启动成功. 每次阶段推进都重新计时 */
+/** 等待校验页完成: 日志阶段到已迁移, 且新版本页面报告启动成功. 每次阶段推进, 或校验心跳更新 (大数据库的复制和迁移期间) 都重新计时 */
 async function 等待校验完成(上下文: 流程上下文, 日志id: string, 启动成功: () => boolean): Promise<void> {
   let 上次阶段: 升级阶段 | undefined
+  let 上次心跳: number | undefined
   let 截止 = Date.now() + 校验阶段超时毫秒
   for (;;) {
     let 日志 = await 上下文.存储.读升级日志()
@@ -127,6 +128,10 @@ async function 等待校验完成(上下文: 流程上下文, 日志id: string, 
       上次阶段 = 日志.stage
       截止 = Date.now() + 校验阶段超时毫秒
       通知阶段(上下文, 日志)
+    }
+    if (日志.progressAt !== 上次心跳) {
+      上次心跳 = 日志.progressAt
+      截止 = Date.now() + 校验阶段超时毫秒
     }
     if (日志.stage === '已迁移' && 启动成功() === true) return
     if (Date.now() > 截止)
@@ -162,20 +167,27 @@ async function 校验并提交(上下文: 流程上下文, 日志id: string): Pr
 
   日志 = await 推进阶段(上下文, 日志id, '验证中')
   await 提交(存储, 日志)
-  通知阶段(上下文, { ...日志, stage: '已提交' })
-  // 提交之后的收尾失败不影响结果: 日志会在下次恢复时清理
+  // 提交事务已成功, 新版本已经生效. 以下是收尾区: 任何一步失败都只记日志, 不能让升级被报告为失败 (那会触发失败清理流程)
+  let 收尾失败 = await 执行提交后收尾('通知升级页阶段变化', (): void => 通知阶段(上下文, { ...日志, stage: '已提交' }))
+  if (收尾失败 !== undefined) await 写运行日志(存储, 'warn', 收尾失败)
+  // 升级日志会在下次恢复时清理 (如果这里没删掉)
   try {
     await 存储.提交事务([{ 仓库: 'kv', 类型: '删除', 键: 框架库键.升级日志 }])
   } catch (错误) {
     await 写运行日志(存储, 'warn', `升级已提交, 但删除升级日志失败, 将在下次恢复时清理: ${String(错误)}`)
   }
-  localStorage.removeItem(登录令牌存储键)
+  // 本页立即清除令牌; 清除失败时其他页面和下次启动会按令牌代数补清
+  收尾失败 = await 执行提交后收尾('清除本机登录令牌', 清除本机登录令牌存储)
+  if (收尾失败 !== undefined) await 写运行日志(存储, 'warn', 收尾失败)
   await 写运行日志(
     存储,
     'info',
     `${升级成功日志前缀}: ${日志.fromVersion} -> ${日志.toVersion}${日志.emptyDatabase ? ' (空数据库)' : ''}`,
   )
-  广播(频道, { type: '版本已切换', version: 日志.toVersion })
+  收尾失败 = await 执行提交后收尾('广播版本已切换', (): void =>
+    广播(频道, { type: '版本已切换', version: 日志.toVersion }),
+  )
+  if (收尾失败 !== undefined) await 写运行日志(存储, 'warn', 收尾失败)
 }
 
 /** 一个 IndexedDB 事务: 槽表写入新槽, 当前指针切换, 日志阶段写为已提交 */
@@ -193,7 +205,6 @@ async function 提交(存储: 离线存储, 日志: 升级日志): Promise<void>
       值: { version: 日志.toVersion, slotId: 暂存槽.id, switchedAt: Date.now() },
     },
     { 仓库: 'kv', 类型: '写入', 键: 框架库键.升级日志, 值: { ...日志, stage: '已提交' } },
-    { 仓库: 'kv', 类型: '写入', 键: 框架库键.待清除登录令牌, 值: true },
   ])
 }
 

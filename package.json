@@ -54,7 +54,7 @@
     "@lsby/ts-kysely": "^0.2.11",
     "@lsby/ts-log": "^0.3.2",
     "@sqlite.org/sqlite-wasm": "3.53.0-build1",
-    "@subframe7536/sqlite-wasm": "^1.3.1",
+    "@subframe7536/sqlite-wasm": "1.3.1",
     "bcryptjs": "^3.0.3",
     "dotenv": "^17.2.4",
     "dotenv-cli": "^8.0.0",
