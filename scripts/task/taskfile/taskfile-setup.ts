@@ -35,5 +35,14 @@ export let 初始化任务表 = 定义任务({
     传递参数: true,
     运行时终端输入: true,
   },
+  'key:prepare-recovery': {
+    说明: '生成临时恢复密钥对并输出恢复公钥',
+    运行: 命令('tsx', 'scripts/setup/key-recovery.ts', 'prepare'),
+  },
+  'key:restore': {
+    说明: '从恢复密文还原 .project-config.key 并验证环境文件',
+    运行: 命令('tsx', 'scripts/setup/key-recovery.ts', 'restore'),
+    传递参数: true,
+  },
   'setup:rename': { 说明: '重命名项目', 运行: 命令('tsx', 'scripts/setup/rename-project.ts'), 运行时终端输入: true },
 })

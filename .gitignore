@@ -5,6 +5,7 @@
 /OCR-portable-python*
 /.env/*.decode
 /.project-config.key
+/.key-recovery/
 /.external-lfs/recovery/
 /.external-lfs/operation.lock
 /test/unit/unit-test.test.ts

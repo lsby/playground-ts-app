@@ -1,0 +1,38 @@
+name: Recover project config key
+
+on:
+  workflow_dispatch:
+    inputs:
+      recovery_public_key:
+        description: Temporary RSA public key (base64 DER/SPKI, at least 3072 bits)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  recover:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts/setup/encrypt-recovery-key.mjs
+          sparse-checkout-cone-mode: false
+      - name: Encrypt the recovery file
+        run: node scripts/setup/encrypt-recovery-key.mjs
+        env:
+          RECOVERY_PUBLIC_KEY: ${{ inputs.recovery_public_key }}
+          PROJECT_CONFIG_KEY_FILE: ${{ secrets.PROJECT_CONFIG_KEY_FILE }}
+      - name: Upload encrypted recovery file
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: project-config-key-recovery
+          path: recovery-payload.json
+          if-no-files-found: error
+          retention-days: 1
