@@ -101,14 +101,16 @@ async function 处理版本文件(请求: Request, 地址: URL, 相对路径: st
   let 版本结果 = 版本号模式.safeParse(版本文本)
   if (版本结果.success === false) return await fetch(请求)
   let 版本 = 版本结果.data
-  let 登记 = await 存储.读版本登记(版本)
-  // 未登记的版本目录不是启动器管理的内容, 走网络
-  if (登记 === undefined) return await fetch(请求)
-
   let 是导航 = 请求.mode === 'navigate'
+  // 导航请求先按当前指针处理 (不管该版本是否登记): 旧书签, 历史记录指向已删除的版本时, 也落到当前版本的同一页面.
+  // 否则离线时会网络失败, 联网时又会取到服务器上的版本, 与运行锁核对版本后的刷新形成循环
   let 指针 = await 存储.读当前指针()
   if (是导航 === true && 指针 !== undefined && 指针.version !== 版本 && (await 允许校验导航(地址, 版本)) === false)
     return 跳转(`${获得作用域().href}${版本目录(指针.version)}${文件部分}${地址.search}`)
+
+  let 登记 = await 存储.读版本登记(版本)
+  // 未登记的版本目录不是启动器管理的内容, 走网络 (非导航请求和合法的升级校验导航)
+  if (登记 === undefined) return await fetch(请求)
 
   let 文件路径 = 文件部分 === '' || 文件部分.endsWith('/') ? `${文件部分}index.html` : 文件部分
   let 目标 = new URL(地址.href)
