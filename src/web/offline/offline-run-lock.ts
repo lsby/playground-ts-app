@@ -4,7 +4,7 @@ import { 派发离线事件 } from './offline-events'
 import { 从路径解析版本, 升级消息模式, 升级频道名, 校验查询参数名, 运行锁名 } from './offline-protocol'
 import { 离线存储 } from './offline-store'
 
-// 业务标签页在升级中的协作: 持有运行锁 (shared), 收到 "请退出" 后冻结本地接口, 终止 API Worker, 释放运行锁并显示遮罩;
+// 业务标签页在升级和回退中的协作: 持有运行锁 (shared), 收到 "请退出" 后冻结本地接口, 终止 API Worker, 释放运行锁并显示遮罩;
 // 之后重新排队等运行锁 (排在升级页的独占请求后面), 拿到时说明升级已结束或已取消
 
 let 重新排队延迟毫秒 = 200
@@ -80,7 +80,7 @@ async function 解冻本地接口(): Promise<void> {
 
 function 刷新到新版本(): void {
   已切换 = true
-  显示遮罩('已升级, 正在刷新...')
+  显示遮罩('版本已切换, 正在刷新...')
   location.reload()
 }
 
@@ -135,7 +135,7 @@ function 申请运行锁(仅立即: boolean): void {
 async function 进入冻结(): Promise<void> {
   if (冻结中 === true) return
   冻结中 = true
-  显示遮罩('正在升级, 请稍候')
+  显示遮罩('正在切换版本, 请稍候')
   await 冻结本地接口()
 }
 

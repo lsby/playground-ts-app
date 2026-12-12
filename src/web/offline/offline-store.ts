@@ -277,6 +277,23 @@ export class 离线存储 {
     await 等待事务(事务)
   }
 
+  /** 在一个事务内读取并删除 "待清除登录令牌" 标记. 返回标记是否存在; 多个页面同时调用时只有一个会得到 true */
+  public async 取走待清除登录令牌标记(): Promise<boolean> {
+    let 库 = await this.打开(false)
+    if (库 === undefined) return false
+    let 事务 = 库.transaction(框架库表名.键值, 'readwrite')
+    let 仓库 = 事务.objectStore(框架库表名.键值)
+    let 存在 = false
+    let 读取 = 仓库.get(框架库键.待清除登录令牌)
+    读取.onsuccess = (): void => {
+      if (读取.result === undefined) return
+      存在 = true
+      仓库.delete(框架库键.待清除登录令牌)
+    }
+    await 等待事务(事务)
+    return 存在
+  }
+
   public 关闭(): void {
     let 当前 = this.数据库
     this.数据库 = undefined

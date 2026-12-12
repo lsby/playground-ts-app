@@ -85,7 +85,16 @@ export let 数据库槽模式 = z
     fileName: z.string().min(1),
     version: 版本号模式,
     createdAt: z.number().int(),
-    reason: z.enum(['首次安装', '升级前备份', '升级迁移结果', '回退前备份', '导入前备份', '维护快照', '空数据库']),
+    reason: z.enum([
+      '首次安装',
+      '升级前备份',
+      '升级迁移结果',
+      '回退前备份',
+      '导入前备份',
+      '导入备份',
+      '维护快照',
+      '空数据库',
+    ]),
   })
   .strict()
 export type 数据库槽 = z.infer<typeof 数据库槽模式>
@@ -152,8 +161,46 @@ export let 框架库表名 = {
   运行日志: 'logs',
   维护日志: 'maintenance-logs',
 } as const
-export let 框架库键 = { 当前指针: 'current', 升级日志: 'upgrade-journal', 启动器协议: 'launcher-protocol' } as const
+export let 框架库键 = {
+  当前指针: 'current',
+  升级日志: 'upgrade-journal',
+  启动器协议: 'launcher-protocol',
+  // 切换当前指针的事务同时写入. 页面启动时看到它就清除登录令牌并删除标记 (取走标记是一个事务, 只有一个页面会清除)
+  待清除登录令牌: 'pending-clear-token',
+} as const
 
 export function 框架库名称(项目标识: string): string {
   return `${项目标识}-offline`
 }
+
+/**
+ * 判断能否回退到某个数据库槽, 不能时返回原因. 版本由槽决定: 槽绑定的版本必须仍有已登记的版本缓存.
+ * 槽绑定的版本已被删除 (只保留了槽) 的, 只能导出, 不能切换
+ */
+export function 检查可回退(槽: 数据库槽 | undefined, 当前指针: 当前指针, 已登记版本: 版本号[]): string | undefined {
+  if (槽 === undefined) return '数据库槽不存在'
+  if (槽.id === 当前指针.slotId) return '该数据库槽已经是当前使用的槽'
+  if (已登记版本.includes(槽.version) === false)
+    return `数据库槽绑定的版本 ${槽.version} 已被删除, 这个槽只能导出, 不能切换`
+  return undefined
+}
+
+// 外部备份文件: 8 字节魔数 + 4 字节 (大端) JSON 头长度 + JSON 头 (UTF-8) + SQLite 原始字节
+export let 备份魔数 = 'OFFBKP01'
+export let 备份文件扩展名 = '.offbak'
+export let 备份头模式 = z
+  .object({
+    schemaVersion: z.literal(1),
+    // 项目标识, 导入时必须与当前项目一致
+    project: z.string().min(1),
+    // 槽绑定的版本
+    version: 版本号模式,
+    // 该库 _prisma_migrations 已应用的迁移名
+    migrations: z.array(z.string().min(1)),
+    exportedAt: z.number().int(),
+    // SQLite 字节的 sha256 与长度
+    sha256: sha256模式,
+    size: z.number().int().positive(),
+  })
+  .strict()
+export type 备份头 = z.infer<typeof 备份头模式>

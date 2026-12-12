@@ -14,6 +14,16 @@ import { 读取签名公钥列表 } from '../../offline/offline-config'
 import { 拉取已签名JSON } from '../../offline/offline-crypto'
 import { 监听离线事件 } from '../../offline/offline-events'
 import {
+  列出版本与槽,
+  执行删除,
+  检查回退前置,
+  清理孤立槽文件,
+  版本与槽列表,
+  规划一键清理,
+  规划删除槽,
+  规划删除版本,
+} from '../../offline/offline-manage'
+import {
   升级意图存储键,
   升级成功日志前缀,
   升级未完成日志,
@@ -21,9 +31,13 @@ import {
   升级页文件名,
   升级频道名,
   启动成功事件名,
+  回退意图存储键,
+  恢复页文件名,
 } from '../../offline/offline-protocol'
 import { 启动运行锁协调, 读取校验日志id } from '../../offline/offline-run-lock'
 import { 离线存储 } from '../../offline/offline-store'
+import { 持有版本操作锁, 版本操作被占用提示 } from '../../offline/offline-version-op'
+import { API管理器 } from './api-manager'
 
 export type { 离线事件表 } from '../../offline/offline-events'
 
@@ -36,6 +50,10 @@ export type 更新检查结果 =
   { 有新版本: false; 最新版本: 版本号 } | { 有新版本: true; 最新版本: 版本号; 本地最高版本: 版本号 }
 
 export type 上次升级失败 = { 时间: number; 类型: 升级失败类型; 说明: string }
+
+export type { 槽条目, 版本与槽列表, 版本条目 } from '../../offline/offline-manage'
+
+export type 清理结果 = { 删除版本数: number; 删除槽数: number; 腾出字节: number }
 
 export type 存储占用 = { 已用字节: number; 配额字节: number; 已持久化: boolean }
 
@@ -54,6 +72,22 @@ function 确保运行锁协调(): void {
   if (运行锁协调已启动 === true || 获得启动器() === undefined) return
   运行锁协调已启动 = true
   启动运行锁协调()
+}
+
+/**
+ * 切换当前指针后, 本机登录令牌要清除. 切换所在页面会立即清除; 这里处理它没来得及清除的情况 (例如断电).
+ * 注册为 API 管理器的启动前置任务, 保证在任何接口请求读取令牌之前完成. 取走标记是一个事务, 多个页面只会有一个清除
+ */
+async function 清除待清除的登录令牌(): Promise<void> {
+  if ((await 存储.取走待清除登录令牌标记()) === true) await API管理器.清除token()
+}
+
+if (获得启动器() !== undefined && 读取校验日志id() === undefined) API管理器.添加启动前置任务(清除待清除的登录令牌())
+
+async function 在版本操作锁内<T>(任务: () => Promise<T>): Promise<T> {
+  let 结果 = await 持有版本操作锁(任务)
+  if (结果.被占用 === true) throw new Error(版本操作被占用提示)
+  return 结果.值
 }
 
 async function 读取已登记版本(): Promise<版本号[]> {
@@ -153,6 +187,77 @@ export let 离线管理器 = {
     地址.searchParams.set('to', 检查结果.最新版本)
     地址.searchParams.set('empty', 选项.空数据库 ? '1' : '0')
     location.assign(地址)
+  },
+
+  /** 列出所有版本 (大小, 是否当前, 绑定的槽) 和数据库槽 (大小, 绑定版本, 用途, 是否当前) */
+  async 列出版本与槽(): Promise<版本与槽列表> {
+    if (获得启动器() === undefined) throw new Error('当前页面未被离线启动器控制')
+    return await 列出版本与槽(存储)
+  },
+
+  /**
+   * 删除版本. 当前版本不能删. 保留槽为 false 时连同绑定的槽一起删; 为 true 时只删版本包,
+   * 保留下来的槽之后只能导出, 不能切换. 另一个版本操作正在进行时抛出错误. 业务应先让用户确认
+   */
+  async 删除版本(版本: 版本号, 选项: { 保留槽: boolean }): Promise<{ 腾出字节: number }> {
+    if (获得启动器() === undefined) throw new Error('当前页面未被离线启动器控制')
+    return await 在版本操作锁内(async () => {
+      let 计划 = 规划删除版本(await 列出版本与槽(存储), 版本, 选项.保留槽)
+      await 执行删除(存储, 计划)
+      return { 腾出字节: 计划.可腾出字节 }
+    })
+  },
+
+  /** 删除数据库槽 (连同 IndexedDB 文件). 当前槽不能删 */
+  async 删除槽(槽id: string): Promise<{ 腾出字节: number }> {
+    if (获得启动器() === undefined) throw new Error('当前页面未被离线启动器控制')
+    return await 在版本操作锁内(async () => {
+      let 计划 = 规划删除槽(await 列出版本与槽(存储), 槽id)
+      await 执行删除(存储, 计划)
+      return { 腾出字节: 计划.可腾出字节 }
+    })
+  },
+
+  /** 一键清理: 删除所有非当前的版本和槽 (含升级失败后保留的从未使用的版本). 业务必须先二次确认 */
+  async 一键清理(): Promise<清理结果> {
+    if (获得启动器() === undefined) throw new Error('当前页面未被离线启动器控制')
+    return await 在版本操作锁内(async () => {
+      let 计划 = 规划一键清理(await 列出版本与槽(存储))
+      await 执行删除(存储, 计划)
+      await 清理孤立槽文件(存储)
+      return { 删除版本数: 计划.版本.length, 删除槽数: 计划.槽id.length, 腾出字节: 计划.可腾出字节 }
+    })
+  },
+
+  /**
+   * 回退到一个数据库槽 (版本由槽决定, 槽绑定的版本必须仍在). 跳转到恢复页执行, 不复制数据:
+   * 当前槽原样保留, 以后可以切回来. 数据是该槽保存时的样子, 切换后需要重新登录. 业务应先让用户确认
+   */
+  async 回退(槽id: string): Promise<void> {
+    if (获得启动器() === undefined) throw new Error('当前页面未被离线启动器控制')
+    // 提前检查, 让业务界面能直接提示原因; 恢复页执行时还会再检查一次
+    await 检查回退前置(存储, 槽id)
+    let 作用域 = (await navigator.serviceWorker.ready).scope
+    sessionStorage.setItem(回退意图存储键, JSON.stringify({ slotId: 槽id, at: Date.now() }))
+    let 地址 = new URL(恢复页文件名, 作用域)
+    地址.searchParams.set('rollback', 槽id)
+    location.assign(地址)
+  },
+
+  /** 打开恢复页 (回退, 导出备份, 导入备份, 清理空间都可在其中操作). 地址参数不会触发任何操作 */
+  async 打开恢复页(): Promise<void> {
+    if (获得启动器() === undefined) throw new Error('当前页面未被离线启动器控制')
+    location.assign(new URL(恢复页文件名, (await navigator.serviceWorker.ready).scope))
+  },
+
+  /** 导出备份: 跳转到恢复页, 在槽列表中选择要导出的槽 */
+  async 导出备份(): Promise<void> {
+    await 离线管理器.打开恢复页()
+  },
+
+  /** 导入备份: 跳转到恢复页, 选择备份文件. 只会新增一个数据库槽, 不覆盖现有数据 */
+  async 导入备份(): Promise<void> {
+    await 离线管理器.打开恢复页()
   },
 
   /** 读取最近一次升级失败的原因; 之后升级成功过, 或从未失败过时返回 undefined */

@@ -79,6 +79,13 @@ export let 升级意图存储键 = `${项目标识}-offline-upgrade-intent`
 export let 升级意图模式 = z.object({ to: 版本号模式, empty: z.boolean(), at: z.number().int() }).strict()
 export type 升级意图 = z.infer<typeof 升级意图模式>
 
+// 回退意图: 业务页面发起回退时写入 sessionStorage, 恢复页读取一次后删除, 防止别人构造链接直接触发回退
+export let 回退意图存储键 = `${项目标识}-offline-rollback-intent`
+export let 回退意图模式 = z.object({ slotId: z.string().min(1), at: z.number().int() }).strict()
+export type 回退意图 = z.infer<typeof 回退意图模式>
+// 恢复页的数据库锁与业务一致: 业务每次本地接口调用都以 exclusive 持有它, 外壳 Worker 操作槽时也必须持有
+export let 纯前端数据库锁名 = `${项目标识}-pure-frontend-database`
+
 export let 升级频道名 = `${项目标识}-offline-upgrade-channel`
 export let 升级消息模式 = z.discriminatedUnion('type', [
   z.object({ type: z.literal('请退出'), journalId: z.string().min(1) }).strict(),

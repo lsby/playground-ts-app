@@ -8,6 +8,7 @@ import {
   版本号,
   版本目录,
 } from '../../../model/offline-version/offline-version'
+import { 登录令牌存储键 } from '../../global/manager/api-token-key'
 import { 请求启动器 } from '../offline-channel'
 import {
   升级失败日志前缀,
@@ -18,11 +19,10 @@ import {
   升级锁名,
   升级频道名,
   校验查询参数名,
-  独占运行锁超时毫秒,
-  运行锁名,
 } from '../offline-protocol'
 import { 清理遗留升级 } from '../offline-recovery'
 import { 离线存储 } from '../offline-store'
+import { 广播升级消息, 广播操作取消, 独占运行锁并执行, 独占运行锁超时错误 } from '../offline-version-op'
 import { 创建隐藏校验框架 } from './upgrade-iframe'
 
 // 升级页的编排: 抢升级锁 -> 清理遗留 -> 下载 -> 独占 -> 校验 (预演迁移 + 启动验证) -> 提交.
@@ -60,7 +60,7 @@ type 流程上下文 = {
 }
 
 function 广播(频道: BroadcastChannel, 消息: 升级消息): void {
-  频道.postMessage(升级消息模式.parse(消息))
+  广播升级消息(频道, 消息)
 }
 
 function 暂停(毫秒: number): Promise<void> {
@@ -169,7 +169,7 @@ async function 校验并提交(上下文: 流程上下文, 日志id: string): Pr
   } catch (错误) {
     await 写运行日志(存储, 'warn', `升级已提交, 但删除升级日志失败, 将在下次恢复时清理: ${String(错误)}`)
   }
-  localStorage.removeItem(`${项目标识}-api-token`)
+  localStorage.removeItem(登录令牌存储键)
   await 写运行日志(
     存储,
     'info',
@@ -193,22 +193,15 @@ async function 提交(存储: 离线存储, 日志: 升级日志): Promise<void>
       值: { version: 日志.toVersion, slotId: 暂存槽.id, switchedAt: Date.now() },
     },
     { 仓库: 'kv', 类型: '写入', 键: 框架库键.升级日志, 值: { ...日志, stage: '已提交' } },
+    { 仓库: 'kv', 类型: '写入', 键: 框架库键.待清除登录令牌, 值: true },
   ])
 }
 
 async function 独占并校验(上下文: 流程上下文, 日志id: string): Promise<void> {
-  // 先排队再广播: 保证标签页释放后重新排队的共享请求排在本请求后面
-  let 获得 = navigator.locks.request(
-    运行锁名,
-    { mode: 'exclusive', signal: AbortSignal.timeout(独占运行锁超时毫秒) },
-    (): Promise<void> => 校验并提交(上下文, 日志id),
-  )
-  广播(上下文.频道, { type: '请退出', journalId: 日志id })
   try {
-    await 获得
+    await 独占运行锁并执行(上下文.频道, 日志id, (): Promise<void> => 校验并提交(上下文, 日志id))
   } catch (错误) {
-    if (错误 instanceof DOMException && (错误.name === 'TimeoutError' || 错误.name === 'AbortError'))
-      throw new 升级流程错误('临时性', `${独占运行锁超时毫秒 / 1000} 秒内没能让所有页面退出 (可能有页面没有响应)`)
+    if (错误 instanceof 独占运行锁超时错误) throw new 升级流程错误('临时性', 错误.message)
     throw 错误
   }
 }
@@ -262,7 +255,7 @@ async function 执行(上下文: 流程上下文): Promise<升级结果> {
   } catch (错误) {
     let 结果 = 转为失败结果(错误)
     await 写运行日志(存储, 'error', `${升级失败日志前缀} [${结果.类型}] ${结果.说明}`)
-    广播(上下文.频道, { type: '升级取消', journalId: 日志.id, kind: 结果.类型, message: 结果.说明 })
+    广播操作取消(上下文.频道, 日志.id, 结果.类型, 结果.说明)
     try {
       // 已下载的新版本保留, 重试或改用空数据库升级时不用重新下载
       await 清理遗留升级(存储, { 保留已下载版本: true })

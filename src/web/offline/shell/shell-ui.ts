@@ -46,6 +46,21 @@ export function 创建按钮(文字: string, 点击: () => void): HTMLButtonElem
   })
 }
 
+export function 创建次要按钮(文字: string, 点击: () => void): HTMLButtonElement {
+  let 按钮 = 创建按钮(文字, 点击)
+  按钮.style.background = 'var(--按钮背景)'
+  按钮.style.color = 'var(--文字颜色)'
+  按钮.style.border = '1px solid var(--边框颜色)'
+  return 按钮
+}
+
+export function 创建危险按钮(文字: string, 点击: () => void): HTMLButtonElement {
+  let 按钮 = 创建按钮(文字, 点击)
+  按钮.style.background = 'var(--错误颜色)'
+  按钮.style.border = '1px solid var(--错误颜色)'
+  return 按钮
+}
+
 export function 创建分区(标题文字: string, 内容: Array<HTMLElement | string>): HTMLElement {
   return 创建元素('section', {
     style: { marginBottom: 'var(--间距-5)' },
@@ -56,7 +71,7 @@ export function 创建分区(标题文字: string, 内容: Array<HTMLElement | s
   })
 }
 
-export function 创建表格(表头: string[], 行: string[][]): HTMLElement {
+export function 创建表格(表头: string[], 行: Array<Array<string | HTMLElement>>): HTMLElement {
   let 单元格样式 = {
     textAlign: 'left',
     padding: 'var(--间距-1) var(--间距-2)',
@@ -74,7 +89,13 @@ export function 创建表格(表头: string[], 行: string[][]): HTMLElement {
         }),
         创建元素('tbody', {
           children: 行.map((单行) =>
-            创建元素('tr', { children: 单行.map((格) => 创建元素('td', { textContent: 格, style: 单元格样式 })) }),
+            创建元素('tr', {
+              children: 单行.map((格) =>
+                typeof 格 === 'string'
+                  ? 创建元素('td', { textContent: 格, style: 单元格样式 })
+                  : 创建元素('td', { children: 格, style: 单元格样式 }),
+              ),
+            }),
           ),
         }),
       ],

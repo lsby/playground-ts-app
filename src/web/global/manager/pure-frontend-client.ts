@@ -1,4 +1,5 @@
 import { 项目标识 } from '../../../app/meta-info'
+import { 纯前端数据库锁名 } from '../../offline/offline-protocol'
 import { 脱敏请求头, 获得请求体摘要 } from './api-log'
 import { 解析接口响应 } from './api-response'
 
@@ -17,7 +18,7 @@ let 纯前端等待请求 = new Map<
   number,
   { resolve: (value: 纯前端Worker响应) => void; reject: (reason: unknown) => void }
 >()
-let 纯前端数据库锁名称 = `${项目标识}-pure-frontend-database`
+let 纯前端数据库锁名称 = 纯前端数据库锁名
 // 升级独占期间冻结: 新的本地接口调用直接拒绝, 不再排队拿数据库锁
 let 已冻结 = false
 
