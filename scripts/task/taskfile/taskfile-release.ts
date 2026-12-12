@@ -37,6 +37,16 @@ export let 发布任务表 = 定义任务({
     传递参数: true,
     准备运行: 准备网站发布参数,
   },
+  'pwa:keygen': {
+    说明: '生成离线版本的 Ed25519 签名密钥, 私钥加密写入 .env/.env.publish.web; 已有私钥时需加 --rotate 轮换',
+    运行: 命令('tsx', 'scripts/public/offline/keygen.ts'),
+    传递参数: true,
+  },
+  'public:web:offline-preview': {
+    说明: '在 127.0.0.1 上预览已构建的离线版本网站, 参数 --platform <oss|github-pages> --port <端口>',
+    运行: 命令('tsx', 'scripts/public/offline/preview-server.ts'),
+    传递参数: true,
+  },
   'build:web:publish': {
     说明: '按已启用平台和公共路径构建网站发布产物',
     运行: 命令('tsx', 'scripts/public/build-websites.ts'),

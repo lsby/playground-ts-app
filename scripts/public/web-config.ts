@@ -13,10 +13,24 @@ let 网站配置模式 = z
     CONFIG_ENCRYPTION: z.literal('false'),
     ENABLE_OSS: 开关模式,
     ENABLE_GITHUB_PAGES: 开关模式,
+    ENABLE_OFFLINE: 开关模式,
+    PWA_SIGNING_PRIVATE_KEY: z.string(),
+    PWA_SIGNING_PUBLIC_KEYS: z.string(),
     OSS_PUBLIC_PATH: 公共路径模式,
     PAGES_PUBLIC_PATH: 公共路径模式,
   })
   .strict()
+  .superRefine((配置, 上下文): void => {
+    if (配置.ENABLE_OFFLINE === false) return
+    if (配置.PWA_SIGNING_PRIVATE_KEY === '')
+      上下文.addIssue({ code: 'custom', path: ['PWA_SIGNING_PRIVATE_KEY'], message: '启用离线版本时签名私钥不能为空' })
+    if (配置.PWA_SIGNING_PUBLIC_KEYS === '')
+      上下文.addIssue({
+        code: 'custom',
+        path: ['PWA_SIGNING_PUBLIC_KEYS'],
+        message: '启用离线版本时签名公钥列表不能为空',
+      })
+  })
 export type 网站配置 = z.infer<typeof 网站配置模式>
 export type 网站平台 = 'oss' | 'github-pages'
 

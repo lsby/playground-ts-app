@@ -4,10 +4,13 @@ import { 任意接口, 执行已匹配接口, 默认请求附加参数 } from '@
 import bcrypt from 'bcryptjs'
 import { Request, Response } from 'express'
 import { sql } from 'kysely'
+import { 项目标识 } from '../../app/meta-info'
 import { 获得环境变量 } from '../../global/env/env'
 import { 全局资源 } from '../../global/global'
 import { init } from '../../init/init'
 import { 验证密码 } from '../../model/user/user-validation'
+import { 设置数据库文件名覆盖 } from '../mock/db-dialect-mock'
+import { 离线存储 } from '../offline/offline-store'
 import { 应用浏览器迁移 } from './browser-database'
 import { 本地接口列表 } from './local-api-list'
 
@@ -15,14 +18,28 @@ declare let self: DedicatedWorkerGlobalScope
 
 type 本地API请求 = { id: number; path: string; method: string; headers: Record<string, string>; body: string | null }
 type 本地Worker命令 =
-  | { id: number; command: 'reset-admin-password'; password: string }
-  | { id: number; command: 'reset-database' }
+  { id: number; command: 'reset-admin-password'; password: string } | { id: number; command: 'reset-database' }
 type 本地Worker消息 = 本地API请求 | 本地Worker命令
 type 本地API响应 = { id: number; status: number; body: string }
 let 已初始化 = false
 
+// 离线版本框架已安装 (存在当前指针) 时, 按指针指向的数据库槽打开数据库; 否则保持默认行为
+async function 应用数据库槽覆盖(): Promise<void> {
+  let 存储 = new 离线存储(项目标识)
+  try {
+    let 指针 = await 存储.读当前指针()
+    if (指针 === undefined) return
+    let 槽 = await 存储.读数据库槽(指针.slotId)
+    if (槽 === undefined) throw new Error(`当前指针指向的数据库槽不存在: ${指针.slotId}`)
+    设置数据库文件名覆盖(槽.fileName)
+  } finally {
+    存储.关闭()
+  }
+}
+
 async function 确保已初始化(): Promise<void> {
   if (已初始化 === true) return
+  await 应用数据库槽覆盖()
   await 应用浏览器迁移(全局资源.获得数据库().获得句柄())
   await init()
   已初始化 = true

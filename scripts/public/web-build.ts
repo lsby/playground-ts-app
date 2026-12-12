@@ -1,21 +1,32 @@
 import fs from 'fs'
 import path from 'path'
 import { z } from 'zod'
+import { 版本目录 } from '../../src/model/offline-version/offline-version'
 import { Parcel基础参数, 纯前端生产环境文件 } from '../task/model/task-common'
 import { 命令, 执行任务 } from '../task/model/task-runner'
 import { 构建任务表 } from '../task/taskfile/taskfile-build'
 import { 生成任务表 } from '../task/taskfile/taskfile-generate'
 import { 质量任务表 } from '../task/taskfile/taskfile-quality'
+import {
+  固定启动器位置,
+  外壳构建目录,
+  外壳源码入口,
+  检查产物不含私钥,
+  离线暂存目录,
+  组装离线产物,
+  计算初始数据库文件名,
+  读取包版本号,
+  读取离线配置,
+  验证离线产物,
+} from './offline/build-offline'
 import { 写入发布信息, 创建发布信息, 发布信息文件名, 发布信息模式 } from './release-info'
-import { 公共路径模式, 网站发布错误, 网站项目根目录 } from './web-config'
+import { 公共路径模式, 网站发布错误, 网站项目根目录, 读取网站配置, type 网站配置 } from './web-config'
 
 let 网站构建信息模式 = z
   .object({ schemaVersion: z.literal(1), publicPath: 公共路径模式, gitCommit: 发布信息模式.shape.gitCommit })
   .strict()
 
-export async function 构建网站(公共路径: string, 产物目录: string): Promise<void> {
-  公共路径模式.parse(公共路径)
-  创建发布信息(网站项目根目录, 纯前端生产环境文件)
+async function 构建业务应用(业务公共路径: string): Promise<void> {
   await 执行任务(
     {
       ...生成任务表,
@@ -30,13 +41,24 @@ export async function 构建网站(公共路径: string, 产物目录: string): 
           '--dist-dir',
           'dist/src/web',
           '--public-url',
-          公共路径,
+          业务公共路径,
         ),
       },
     },
     'build:web:pure-frontend',
     { 环境文件: 纯前端生产环境文件 },
   )
+}
+
+export async function 构建网站(公共路径: string, 产物目录: string): Promise<void> {
+  公共路径模式.parse(公共路径)
+  创建发布信息(网站项目根目录, 纯前端生产环境文件)
+  let 配置 = 读取网站配置()
+  if (配置.ENABLE_OFFLINE === true) {
+    await 构建离线网站(公共路径, 产物目录, 配置)
+    return
+  }
+  await 构建业务应用(公共路径)
   let 原目录 = path.join(网站项目根目录, 'dist/src/web')
   let 发布信息 = 创建发布信息(网站项目根目录, 纯前端生产环境文件)
   写入发布信息(原目录, 发布信息)
@@ -45,6 +67,60 @@ export async function 构建网站(公共路径: string, 产物目录: string): 
     `${JSON.stringify(网站构建信息模式.parse({ schemaVersion: 1, publicPath: 公共路径, gitCommit: 发布信息.gitCommit }), null, 2)}\n`,
   )
   复制网站产物(原目录, 产物目录)
+}
+
+async function 构建离线网站(公共路径: string, 产物目录: string, 配置: 网站配置): Promise<void> {
+  let 离线配置 = 读取离线配置(配置)
+  let 版本 = 读取包版本号()
+  let 初始数据库文件名 = 计算初始数据库文件名()
+  await 构建业务应用(`${公共路径}${版本目录(版本)}`)
+  fs.rmSync(外壳构建目录, { recursive: true, force: true })
+  await 执行任务(
+    {
+      'bundle:offline-shell': {
+        说明: '打包离线版本外壳 (引导页, 恢复页, 启动器)',
+        // 公钥是公开信息, 可以注入前端; 私钥绝不通过环境变量传给 Parcel
+        环境变量: {
+          OFFLINE_SIGNING_PUBLIC_KEYS: 离线配置.公钥列表.join(','),
+          OFFLINE_INITIAL_DB_FILE: 初始数据库文件名,
+        },
+        运行: 命令(
+          'parcel',
+          'build',
+          '--no-autoinstall',
+          '--no-cache',
+          '--no-source-maps',
+          外壳源码入口,
+          '--dist-dir',
+          path.relative(网站项目根目录, 外壳构建目录),
+          '--public-url',
+          公共路径,
+        ),
+      },
+    },
+    'bundle:offline-shell',
+    { 环境文件: 纯前端生产环境文件 },
+  )
+  固定启动器位置(外壳构建目录, 公共路径)
+  let 发布信息 = 创建发布信息(网站项目根目录, 纯前端生产环境文件)
+  组装离线产物({
+    业务目录: path.join(网站项目根目录, 'dist/src/web'),
+    外壳目录: 外壳构建目录,
+    暂存目录: 离线暂存目录,
+    版本,
+    gitCommit: 发布信息.gitCommit,
+    配置: 离线配置,
+  })
+  写入发布信息(离线暂存目录, 发布信息)
+  fs.writeFileSync(
+    path.join(离线暂存目录, 'website-build.json'),
+    `${JSON.stringify(网站构建信息模式.parse({ schemaVersion: 1, publicPath: 公共路径, gitCommit: 发布信息.gitCommit }), null, 2)}\n`,
+  )
+  检查产物不含私钥(离线暂存目录, 离线配置.私钥)
+  验证离线产物(离线暂存目录, 离线配置.公钥列表)
+  复制网站产物(离线暂存目录, 产物目录)
+  fs.rmSync(离线暂存目录, { recursive: true, force: true })
+  fs.rmSync(外壳构建目录, { recursive: true, force: true })
 }
 
 export function 复制网站产物(原目录: string, 目标目录: string): void {
@@ -58,6 +134,8 @@ export function 验证网站产物(公共路径: string, 产物目录: string): 
   let 当前发布信息 = 创建发布信息(网站项目根目录, 纯前端生产环境文件)
   if (当前发布信息.gitDirty === true) throw new 网站发布错误('上传已有产物要求 Git 工作区和暂存区干净')
   if (fs.existsSync(path.join(产物目录, 'index.html')) === false) throw new 网站发布错误('缺少网站首页，请先构建')
+  let 配置 = 读取网站配置()
+  if (配置.ENABLE_OFFLINE === true) 验证离线产物(产物目录, 读取离线配置(配置).公钥列表)
   let 发布信息 = 发布信息模式.parse(JSON.parse(fs.readFileSync(path.join(产物目录, 发布信息文件名), 'utf8')))
   let 构建信息 = 网站构建信息模式.parse(JSON.parse(fs.readFileSync(path.join(产物目录, 'website-build.json'), 'utf8')))
   if (
