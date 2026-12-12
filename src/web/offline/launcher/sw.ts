@@ -7,9 +7,14 @@ import { 启动器响应, 启动器脚本文件名, 启动器请求模式, 外�
 import { 串行执行, 存储, 获得作用域, 获得启动器脚本相对路径, 记录日志 } from './launcher-context'
 import { 首次安装 } from './launcher-install'
 import { 恢复未完成的升级, 清理残留缓存, 记录启动器协议 } from './launcher-maintenance'
+import { 确保已尝试恢复 } from './launcher-recovery-once'
 import { 尝试接管请求 } from './launcher-routes'
+import { 升级下载 } from './launcher-upgrade'
 
 declare let self: ServiceWorkerGlobalScope
+
+// 启动器被唤醒时 (不一定触发 activate) 立即排一次恢复, 必须在任何下载任务排队之前
+void 确保已尝试恢复()
 
 async function 安装外壳缓存(): Promise<void> {
   let 根 = 获得作用域().href
@@ -67,6 +72,8 @@ async function 处理请求消息(数据: unknown): Promise<启动器响应> {
   let 请求 = 启动器请求模式.parse(数据)
   switch (请求.type) {
     case '查询状态': {
+      // 页面启动时顺便尝试恢复, 覆盖启动器一直活着但升级页已崩溃的情况
+      void 串行执行(恢复未完成的升级)
       let 指针 = await 存储.读当前指针()
       return {
         kind: '状态',
@@ -78,6 +85,10 @@ async function 处理请求消息(数据: unknown): Promise<启动器响应> {
     case '首次安装': {
       let 版本 = await 串行执行(首次安装)
       return { kind: '安装完成', version: 版本 }
+    }
+    case '升级下载': {
+      let 结果 = await 串行执行(() => 升级下载(请求.journalId))
+      return { kind: '升级下载完成', downloadedNew: 结果.downloadedNew }
     }
     case '报告启动成功':
       return { kind: '已处理' }

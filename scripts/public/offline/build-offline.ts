@@ -61,7 +61,13 @@ export function 计算初始数据库文件名(): string {
     .parse(dotenv.parse(读取环境文件明文(网站项目根目录, 纯前端生产环境文件)))
   let 文件名 = 环境.DB_PATH.split(/[/\\]/u).pop()
   if (文件名 === undefined || 文件名 === '') throw new 网站发布错误('无法从 DB_PATH 获得数据库文件名')
-  return `${项目标识}-${文件名}`
+  let 完整文件名 = `${项目标识}-${文件名}`
+  // SQLite 的 IndexedDB VFS 限制文件路径最长 64 字节 (mxPathname), 超出时数据库无法打开
+  if (Buffer.byteLength(完整文件名, 'utf8') > 60)
+    throw new 网站发布错误(
+      `数据库文件名过长 (${完整文件名}), 请缩短项目标识或 DB_PATH 的文件名, SQLite 路径上限 64 字节`,
+    )
+  return 完整文件名
 }
 
 export function 读取最新迁移名(): string {

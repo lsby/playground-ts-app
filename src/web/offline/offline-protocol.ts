@@ -1,6 +1,12 @@
 import { z } from 'zod'
 import { 项目标识 } from '../../app/meta-info'
-import { 版本号模式, 运行日志模式 } from '../../model/offline-version/offline-version'
+import {
+  升级失败类型模式,
+  升级阶段模式,
+  版本号,
+  版本号模式,
+  运行日志模式,
+} from '../../model/offline-version/offline-version'
 
 // 页面与启动器之间的消息契约. 请求通过 MessageChannel 发送, 响应经由随请求传入的端口返回
 
@@ -8,6 +14,8 @@ export let 启动器请求模式 = z.discriminatedUnion('type', [
   z.object({ type: z.literal('查询状态') }).strict(),
   z.object({ type: z.literal('首次安装') }).strict(),
   z.object({ type: z.literal('报告启动成功') }).strict(),
+  // 下载并校验升级日志中的目标版本, 登记版本并把阶段推进到已下载. 日志由升级页事先写入
+  z.object({ type: z.literal('升级下载'), journalId: z.string().min(1) }).strict(),
   z.object({
     type: z.literal('记录运行日志'),
     level: 运行日志模式.shape.level,
@@ -27,6 +35,7 @@ export let 启动器响应模式 = z.discriminatedUnion('kind', [
     })
     .strict(),
   z.object({ kind: z.literal('安装完成'), version: 版本号模式 }).strict(),
+  z.object({ kind: z.literal('升级下载完成'), downloadedNew: z.boolean() }).strict(),
   z.object({ kind: z.literal('已处理') }).strict(),
   z.object({ kind: z.literal('失败'), error: z.string() }).strict(),
 ])
@@ -55,3 +64,48 @@ export let 启动成功事件名 = 'offline-app-started'
 export let 恢复页文件名 = 'recovery.html'
 export let 启动器脚本文件名 = 'sw.js'
 export let 外壳缓存名 = (协议版本: number): string => `${项目标识}-shell-${协议版本}`
+
+// 升级相关的锁与页面约定
+// 升级锁: 升级页全程独占, 页面关闭, 崩溃, 断电时由浏览器自动释放. 断电恢复只在能立即拿到它时才处理
+export let 升级锁名 = `${项目标识}-offline-upgrade`
+// 运行锁: 每个业务标签页以 shared 持有, 升级页以 exclusive 请求
+export let 运行锁名 = `${项目标识}-offline-running`
+export let 独占运行锁超时毫秒 = 10000
+export let 升级页文件名 = 'upgrade.html'
+// 校验模式: 升级页在隐藏 iframe 中打开新版本, 地址带升级日志 id
+export let 校验查询参数名 = 'offline-verify'
+// 业务页面发起升级时写入 sessionStorage, 升级页读取一次后删除, 防止别人构造链接直接触发升级
+export let 升级意图存储键 = `${项目标识}-offline-upgrade-intent`
+export let 升级意图模式 = z.object({ to: 版本号模式, empty: z.boolean(), at: z.number().int() }).strict()
+export type 升级意图 = z.infer<typeof 升级意图模式>
+
+export let 升级频道名 = `${项目标识}-offline-upgrade-channel`
+export let 升级消息模式 = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('请退出'), journalId: z.string().min(1) }).strict(),
+  z
+    .object({ type: z.literal('阶段变化'), journalId: z.string().min(1), stage: 升级阶段模式, toVersion: 版本号模式 })
+    .strict(),
+  z
+    .object({
+      type: z.literal('升级取消'),
+      journalId: z.string().min(1),
+      kind: 升级失败类型模式.optional(),
+      message: z.string(),
+    })
+    .strict(),
+  z.object({ type: z.literal('版本已切换'), version: 版本号模式 }).strict(),
+  z.object({ type: z.literal('校验页启动成功'), journalId: z.string().min(1) }).strict(),
+])
+export type 升级消息 = z.infer<typeof 升级消息模式>
+
+/** 业务页面和 Worker 的地址形如 <作用域>v/<版本>/..., 由此解析出自己属于哪个版本; 非启动器管理的地址返回 undefined */
+export function 从路径解析版本(路径: string): 版本号 | undefined {
+  let 匹配 = /\/v\/(\d+\.\d+\.\d+)\//u.exec(路径)
+  let 版本 = 版本号模式.safeParse(匹配?.[1])
+  return 版本.success === true ? 版本.data : undefined
+}
+
+// 升级失败后写入运行日志 (来源 升级) 的固定格式, 读取上次失败原因时按它解析
+export let 升级失败日志前缀 = '升级失败'
+export let 升级成功日志前缀 = '升级成功'
+export let 升级未完成日志 = '上次升级未完成，已保持原版本'

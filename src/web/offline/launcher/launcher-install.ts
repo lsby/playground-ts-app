@@ -31,11 +31,12 @@ function 广播(进度: 安装进度): void {
   进度频道.postMessage(进度)
 }
 
-async function 检查空间(清单: 版本清单): Promise<void> {
+/** 检查剩余空间是否够用. 需要字节为预计新增占用 (版本包, 数据库副本等), 内部再乘余量系数 */
+export async function 检查空间(预计字节: number): Promise<void> {
   let 估算 = await navigator.storage.estimate()
   if (估算.quota === undefined || 估算.usage === undefined)
     throw new Error('浏览器无法估算存储空间, 无法确认能否完整安装')
-  let 需要 = Math.ceil(清单总大小(清单) * 空间余量系数)
+  let 需要 = Math.ceil(预计字节 * 空间余量系数)
   let 剩余 = 估算.quota - 估算.usage
   if (剩余 < 需要) throw new Error(`存储空间不足: 需要约 ${需要} 字节, 剩余 ${剩余} 字节`)
 }
@@ -55,7 +56,7 @@ async function 下载并校验文件(基础地址: string, 文件: 版本清单[
   await 缓存.put(地址, new Response(内容, { status: 200, headers: 头 }))
 }
 
-async function 下载版本包(清单: 版本清单, 基础地址: string, 缓存名: string): Promise<void> {
+export async function 下载版本包(清单: 版本清单, 基础地址: string, 缓存名: string): Promise<void> {
   await caches.delete(缓存名)
   let 缓存 = await caches.open(缓存名)
   let 总字节 = 清单总大小(清单)
@@ -85,7 +86,7 @@ async function 下载版本包(清单: 版本清单, 基础地址: string, 缓�
   await Promise.all(Array.from({ length: Math.min(并发下载数, 清单.files.length) }, 工作))
 }
 
-function 广播阶段(phase: Extract<安装进度, { type: '进度' }>['phase'], 清单?: 版本清单): void {
+export function 广播阶段(phase: Extract<安装进度, { type: '进度' }>['phase'], 清单?: 版本清单): void {
   广播({
     type: '进度',
     phase,
@@ -96,14 +97,10 @@ function 广播阶段(phase: Extract<安装进度, { type: '进度' }>['phase'],
   })
 }
 
-async function 执行安装(): Promise<版本号> {
-  let 已有指针 = await 存储.读当前指针()
-  if (已有指针 !== undefined) return 已有指针.version
-
+/** 拉取并验签最新版本的版本列表与清单, 不下载版本包 */
+export async function 拉取最新版本清单(): Promise<{ 版本: 版本号; 清单: 版本清单; 版本根: string }> {
   let 公钥列表 = 读取签名公钥列表()
-  let 初始数据库文件名 = 读取初始数据库文件名()
   let 根 = 获得作用域().href
-
   广播阶段('验证签名')
   let 版本列表 = await 拉取已签名JSON(`${根}${版本列表文件名}`, `${根}${版本列表签名文件名}`, 公钥列表, 版本列表模式)
   let 版本 = 版本列表.latest
@@ -112,9 +109,18 @@ async function 执行安装(): Promise<版本号> {
   if (清单.version !== 版本) throw new Error(`版本清单的版本号 ${清单.version} 与版本列表 ${版本} 不一致`)
   if (清单.minLauncherProtocol > 启动器协议版本)
     throw new Error(`该版本需要启动器协议 ${清单.minLauncherProtocol}, 当前为 ${启动器协议版本}, 请先更新启动器`)
+  return { 版本, 清单, 版本根 }
+}
+
+async function 执行安装(): Promise<版本号> {
+  let 已有指针 = await 存储.读当前指针()
+  if (已有指针 !== undefined) return 已有指针.version
+
+  let 初始数据库文件名 = 读取初始数据库文件名()
+  let { 版本, 清单, 版本根 } = await 拉取最新版本清单()
 
   广播阶段('检查空间', 清单)
-  await 检查空间(清单)
+  await 检查空间(清单总大小(清单))
 
   let 缓存名 = 版本缓存名(项目标识, 版本)
   try {

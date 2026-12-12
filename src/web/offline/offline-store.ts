@@ -211,6 +211,40 @@ export class 离线存储 {
     await 等待事务(事务)
   }
 
+  /**
+   * 在一个事务内读取, 变换并写回升级日志 (读改写不会被其他上下文插入).
+   * 日志不存在或 id 不符时报错, 变换结果经契约校验
+   */
+  public async 更新升级日志(日志id: string, 变换: (旧: 升级日志) => 升级日志): Promise<升级日志> {
+    let 库 = await this.要求数据库()
+    let 事务 = 库.transaction(框架库表名.键值, 'readwrite')
+    let 仓库 = 事务.objectStore(框架库表名.键值)
+    let 结果: 升级日志 | undefined
+    let 失败: unknown
+    let 读取 = 仓库.get(框架库键.升级日志)
+    读取.onsuccess = (): void => {
+      try {
+        let 原始: unknown = 读取.result
+        if (原始 === undefined) throw new Error('升级日志不存在')
+        let 旧 = 升级日志模式.parse(原始)
+        if (旧.id !== 日志id) throw new Error(`升级日志已变化: 期望 ${日志id}, 实际 ${旧.id}`)
+        let 新 = 升级日志模式.parse(变换(旧))
+        仓库.put(新, 框架库键.升级日志)
+        结果 = 新
+      } catch (错误) {
+        失败 = 错误
+        事务.abort()
+      }
+    }
+    try {
+      await 等待事务(事务)
+    } catch (错误) {
+      throw 失败 ?? 错误
+    }
+    if (结果 === undefined) throw new Error('更新升级日志没有产生结果')
+    return 结果
+  }
+
   /** 在一个 IndexedDB 事务里同时写入或删除多个仓库. 任何一步失败整体回滚 */
   public async 提交事务(操作列表: 事务操作[]): Promise<void> {
     if (操作列表.length === 0) return

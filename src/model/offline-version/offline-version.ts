@@ -98,6 +98,12 @@ export type 当前指针 = z.infer<typeof 当前指针模式>
 export let 升级阶段模式 = z.enum(['下载中', '已下载', '独占中', '已备份', '已迁移', '验证中', '已提交'])
 export type 升级阶段 = z.infer<typeof 升级阶段模式>
 
+// 这些阶段内, 新版本允许以校验模式 (隐藏页面) 启动, 并可写入升级日志
+export let 校验放行阶段: readonly 升级阶段[] = ['独占中', '已备份', '已迁移', '验证中']
+
+export let 升级失败类型模式 = z.enum(['临时性', '必然性'])
+export type 升级失败类型 = z.infer<typeof 升级失败类型模式>
+
 export let 升级日志模式 = z
   .object({
     id: z.string().min(1),
@@ -105,11 +111,29 @@ export let 升级日志模式 = z
     toVersion: 版本号模式,
     stage: 升级阶段模式,
     startedAt: z.number().int(),
-    // 本次升级产生, 未提交时需要清理的槽
-    stagingSlotIds: z.array(z.string()),
+    // 目标版本是否由本次升级新下载; 未提交时只清理本次新下载的版本
+    downloadedNew: z.boolean(),
+    // 用空数据库升级: 新槽为空库, 不复制当前数据
+    emptyDatabase: z.boolean(),
+    // 本次升级产生的新槽, 提交前只存在于日志中, 提交时写入槽表; 未提交时需要删除其数据库文件
+    stagingSlot: 数据库槽模式.nullable(),
+    // 新版本校验模式下由新版本代码写入, 供升级页读取
+    failure: z.object({ kind: 升级失败类型模式, message: z.string() }).strict().nullable(),
   })
   .strict()
 export type 升级日志 = z.infer<typeof 升级日志模式>
+
+/**
+ * 判断能否升级到目标版本, 不能时返回原因. 防降级: 目标必须高于当前版本, 且不低于已登记的最高版本.
+ * 目标版本已登记 (例如上次升级失败后保留了下载) 时允许等于已登记的最高版本
+ */
+export function 检查可升级(目标: 版本号, 当前版本: 版本号, 已登记版本: 版本号[]): string | undefined {
+  if (比较版本号(目标, 当前版本) <= 0) return `目标版本 ${目标} 不高于当前版本 ${当前版本}`
+  for (let 已登记 of 已登记版本) {
+    if (比较版本号(目标, 已登记) < 0) return `目标版本 ${目标} 低于本地已登记的版本 ${已登记}, 拒绝降级`
+  }
+  return undefined
+}
 
 export let 运行日志模式 = z
   .object({

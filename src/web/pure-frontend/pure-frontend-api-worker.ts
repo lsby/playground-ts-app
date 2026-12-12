@@ -13,25 +13,68 @@ import { 设置数据库文件名覆盖 } from '../mock/db-dialect-mock'
 import { 离线存储 } from '../offline/offline-store'
 import { 应用浏览器迁移 } from './browser-database'
 import { 本地接口列表 } from './local-api-list'
+import {
+  准备校验槽,
+  升级校验错误,
+  标记已迁移,
+  校验数据库完整性,
+  记录校验失败,
+  读取校验日志,
+  读取自身版本,
+} from './upgrade-verify'
 
 declare let self: DedicatedWorkerGlobalScope
 
 type 本地API请求 = { id: number; path: string; method: string; headers: Record<string, string>; body: string | null }
 type 本地Worker命令 =
-  { id: number; command: 'reset-admin-password'; password: string } | { id: number; command: 'reset-database' }
+  | { id: number; command: 'reset-admin-password'; password: string }
+  | { id: number; command: 'reset-database' }
+  // 只确保数据库已初始化 (校验模式下会完成复制, 迁移与完整性检查), 供升级校验使用
+  | { id: number; command: 'verify-ready' }
 type 本地Worker消息 = 本地API请求 | 本地Worker命令
 type 本地API响应 = { id: number; status: number; body: string }
 let 已初始化 = false
+let 初始化失败: unknown
 
 // 离线版本框架已安装 (存在当前指针) 时, 按指针指向的数据库槽打开数据库; 否则保持默认行为
-async function 应用数据库槽覆盖(): Promise<void> {
+async function 应用数据库槽覆盖(存储: 离线存储): Promise<void> {
+  let 指针 = await 存储.读当前指针()
+  if (指针 === undefined) return
+  // 版本与指针不一致 (例如升级提交后仍未刷新的旧页面) 时, 拒绝用错误版本的代码打开数据库
+  let 自身版本 = 读取自身版本()
+  if (自身版本 !== undefined && 自身版本 !== 指针.version)
+    throw new Error(`页面版本 ${自身版本} 与当前版本 ${指针.version} 不一致, 请刷新页面`)
+  let 槽 = await 存储.读数据库槽(指针.slotId)
+  if (槽 === undefined) throw new Error(`当前指针指向的数据库槽不存在: ${指针.slotId}`)
+  设置数据库文件名覆盖(槽.fileName)
+}
+
+async function 初始化数据库(): Promise<void> {
   let 存储 = new 离线存储(项目标识)
+  let 校验日志: Awaited<ReturnType<typeof 读取校验日志>>
   try {
-    let 指针 = await 存储.读当前指针()
-    if (指针 === undefined) return
-    let 槽 = await 存储.读数据库槽(指针.slotId)
-    if (槽 === undefined) throw new Error(`当前指针指向的数据库槽不存在: ${指针.slotId}`)
-    设置数据库文件名覆盖(槽.fileName)
+    校验日志 = await 读取校验日志(存储)
+    if (校验日志 === undefined) {
+      await 应用数据库槽覆盖(存储)
+    } else {
+      let 新槽 = await 准备校验槽(存储, 校验日志)
+      设置数据库文件名覆盖(新槽.fileName)
+    }
+    await 应用浏览器迁移(全局资源.获得数据库().获得句柄())
+    if (校验日志 !== undefined) {
+      await 校验数据库完整性(全局资源.获得数据库().获得句柄())
+      await 标记已迁移(存储, 校验日志.id)
+    }
+    await init()
+  } catch (错误) {
+    if (校验日志 !== undefined) {
+      let 包装 =
+        错误 instanceof 升级校验错误
+          ? 错误
+          : new 升级校验错误('必然性', 错误 instanceof Error ? 错误.message : String(错误))
+      await 记录校验失败(存储, 校验日志.id, 包装)
+    }
+    throw 错误
   } finally {
     存储.关闭()
   }
@@ -39,9 +82,14 @@ async function 应用数据库槽覆盖(): Promise<void> {
 
 async function 确保已初始化(): Promise<void> {
   if (已初始化 === true) return
-  await 应用数据库槽覆盖()
-  await 应用浏览器迁移(全局资源.获得数据库().获得句柄())
-  await init()
+  // 初始化失败后不重试, 避免校验模式重复复制数据库, 也让后续请求得到同一个明确的错误
+  if (初始化失败 !== undefined) throw 初始化失败
+  try {
+    await 初始化数据库()
+  } catch (错误) {
+    初始化失败 = 错误
+    throw 错误
+  }
   已初始化 = true
 }
 
@@ -84,6 +132,9 @@ async function 处理命令(命令: 本地Worker命令): Promise<本地API响应
         .execute()
       return 本地返回(命令.id, 'success', {})
     }
+    case 'verify-ready':
+      await 确保已初始化()
+      return 本地返回(命令.id, 'success', {})
     case 'reset-database': {
       await 确保已初始化()
       let 数据库 = 全局资源.获得数据库().获得句柄()

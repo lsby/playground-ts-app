@@ -2,7 +2,8 @@
 
 import { 项目标识 } from '../../../app/meta-info'
 import { 启动器协议版本, 框架库键, 版本号模式, 版本缓存名 } from '../../../model/offline-version/offline-version'
-import { 外壳缓存名 } from '../offline-protocol'
+import { 升级锁名, 外壳缓存名 } from '../offline-protocol'
+import { 尝试恢复未完成的升级 } from '../offline-recovery'
 import { 存储, 记录日志 } from './launcher-context'
 
 let 版本缓存名前缀 = `${项目标识}-app-`
@@ -15,8 +16,18 @@ export async function 记录启动器协议(): Promise<void> {
   await 存储.提交事务([{ 仓库: 'kv', 类型: '写入', 键: 框架库键.启动器协议, 值: 启动器协议版本 }])
 }
 
-/** 删除不在版本登记里的版本缓存, 以及其他协议版本遗留的外壳缓存 */
+/**
+ * 删除不在版本登记里的版本缓存, 以及其他协议版本遗留的外壳缓存.
+ * 升级的下载阶段缓存尚未登记, 因此只在能立即拿到升级锁 (没有升级在进行) 时清理
+ */
 export async function 清理残留缓存(): Promise<void> {
+  await navigator.locks.request(升级锁名, { ifAvailable: true }, async (锁): Promise<void> => {
+    if (锁 === null) return
+    await 清理残留缓存内部()
+  })
+}
+
+async function 清理残留缓存内部(): Promise<void> {
   let 已登记缓存名 = new Set((await 存储.读全部版本登记()).map((登记) => 版本缓存名(项目标识, 登记.version)))
   for (let 缓存名 of await caches.keys()) {
     if (缓存名.startsWith(版本缓存名前缀) === true) {
@@ -31,12 +42,11 @@ export async function 清理残留缓存(): Promise<void> {
   }
 }
 
-/** 升级日志恢复入口. 阶段二实现还原逻辑, 目前日志不为空时只记一条运行日志 */
+/** 升级日志恢复入口. 只有拿得到升级锁 (没有活着的升级页) 才处理; 失败只记日志, 不影响启动器工作, 下次再试 */
 export async function 恢复未完成的升级(): Promise<void> {
-  let 日志 = await 存储.读升级日志()
-  if (日志 === undefined) return
-  await 记录日志(
-    'warn',
-    `发现升级日志 (${日志.fromVersion} -> ${日志.toVersion}, 阶段 ${日志.stage}), 恢复逻辑尚未实现`,
-  )
+  try {
+    await 尝试恢复未完成的升级(存储, 记录日志)
+  } catch (错误) {
+    await 记录日志('error', `恢复未完成的升级失败: ${错误 instanceof Error ? 错误.message : String(错误)}`, '升级')
+  }
 }

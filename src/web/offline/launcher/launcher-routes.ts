@@ -4,6 +4,7 @@ import { 项目标识 } from '../../../app/meta-info'
 import {
   启动器协议版本,
   外壳清单文件名,
+  校验放行阶段,
   清单文件名,
   清单签名文件名,
   版本列表文件名,
@@ -13,9 +14,10 @@ import {
   版本目录前缀,
   版本缓存名,
 } from '../../../model/offline-version/offline-version'
-import { 外壳缓存名, 恢复页文件名 } from '../offline-protocol'
+import { 外壳缓存名, 恢复页文件名, 校验查询参数名 } from '../offline-protocol'
 import { 存储, 获得作用域, 获得启动器脚本相对路径, 记录日志 } from './launcher-context'
 import { 注入健康脚本 } from './launcher-health'
+import { 确保已尝试恢复 } from './launcher-recovery-once'
 
 declare let self: ServiceWorkerGlobalScope
 
@@ -55,6 +57,7 @@ function 恢复页地址(): string {
 
 async function 处理请求(请求: Request, 地址: URL, 相对路径: string): Promise<Response> {
   try {
+    await 确保已尝试恢复()
     if (相对路径 === '' || 相对路径 === 'index.html') return await 处理入口(请求, 地址, 相对路径)
     if (相对路径.startsWith(版本目录前缀) === true) return await 处理版本文件(请求, 地址, 相对路径)
     return await 处理外壳文件(请求, 地址)
@@ -85,6 +88,14 @@ async function 处理入口(请求: Request, 地址: URL, 相对路径: string):
   return 跳转(`${获得作用域().href}${版本目录(指针.version)}${登记.manifest.entry}${地址.search}`)
 }
 
+/** 升级校验: 只有升级日志存在, 目标版本与地址一致, 阶段在放行范围内, 且地址带着日志 id 时, 才放行对非当前版本的导航 */
+async function 允许校验导航(地址: URL, 版本: string): Promise<boolean> {
+  let 日志id = 地址.searchParams.get(校验查询参数名)
+  if (日志id === null) return false
+  let 日志 = await 存储.读升级日志()
+  return 日志 !== undefined && 日志.id === 日志id && 日志.toVersion === 版本 && 校验放行阶段.includes(日志.stage)
+}
+
 async function 处理版本文件(请求: Request, 地址: URL, 相对路径: string): Promise<Response> {
   let 余下 = 相对路径.slice(版本目录前缀.length)
   let 斜杠位置 = 余下.indexOf('/')
@@ -99,7 +110,7 @@ async function 处理版本文件(请求: Request, 地址: URL, 相对路径: st
 
   let 是导航 = 请求.mode === 'navigate'
   let 指针 = await 存储.读当前指针()
-  if (是导航 === true && 指针 !== undefined && 指针.version !== 版本)
+  if (是导航 === true && 指针 !== undefined && 指针.version !== 版本 && (await 允许校验导航(地址, 版本)) === false)
     return 跳转(`${获得作用域().href}${版本目录(指针.version)}${文件部分}${地址.search}`)
 
   let 文件路径 = 文件部分 === '' || 文件部分.endsWith('/') ? `${文件部分}index.html` : 文件部分

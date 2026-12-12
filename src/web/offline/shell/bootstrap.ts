@@ -74,6 +74,7 @@ async function 安装(启动器: ServiceWorker, 目标: string): Promise<void> {
         显示失败(响应.error, () => void 安装(启动器, 目标))
         return
       case '状态':
+      case '升级下载完成':
       case '已处理':
         显示失败('启动器返回了意外的响应', () => void 安装(启动器, 目标))
         return
