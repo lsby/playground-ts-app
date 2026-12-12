@@ -28,7 +28,7 @@ let 网站构建信息模式 = z
   .object({ schemaVersion: z.literal(1), publicPath: 公共路径模式, gitCommit: 发布信息模式.shape.gitCommit })
   .strict()
 
-async function 构建业务应用(业务公共路径: string): Promise<void> {
+async function 构建业务应用(业务公共路径: string, 业务环境变量: Record<string, string> = {}): Promise<void> {
   await 执行任务(
     {
       ...生成任务表,
@@ -36,6 +36,7 @@ async function 构建业务应用(业务公共路径: string): Promise<void> {
       ...构建任务表,
       'bundle:web-no-scope-hoist': {
         ...构建任务表['bundle:web-no-scope-hoist'],
+        环境变量: 业务环境变量,
         运行: 命令(
           'parcel',
           ...Parcel基础参数,
@@ -75,7 +76,8 @@ async function 构建离线网站(公共路径: string, 产物目录: string, �
   let 离线配置 = 读取离线配置(配置)
   let 版本 = 读取包版本号()
   let 初始数据库文件名 = 计算初始数据库文件名()
-  await 构建业务应用(`${公共路径}${版本目录(版本)}`)
+  // 业务代码里的离线管理器 (检查更新) 要验签 versions.json, 需要和外壳相同的公钥列表; 公钥是公开信息
+  await 构建业务应用(`${公共路径}${版本目录(版本)}`, { OFFLINE_SIGNING_PUBLIC_KEYS: 离线配置.公钥列表.join(',') })
   fs.rmSync(外壳构建目录, { recursive: true, force: true })
   await 执行任务(
     {
