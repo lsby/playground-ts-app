@@ -67,10 +67,20 @@ export class 外壳SQLite客户端 {
     await this.发送({ op: '导入', fileName: 文件名, bytes: 字节 })
   }
 
-  public async 读取摘要(文件名: string): Promise<{ 迁移名列表: string[]; 完整性问题: string | undefined }> {
+  public async 读取摘要(
+    文件名: string,
+  ): Promise<{
+    迁移名列表: string[]
+    迁移列表: Array<{ name: string; checksum: string }>
+    完整性问题: string | undefined
+  }> {
     let 结果 = await this.发送({ op: '摘要', fileName: 文件名 })
     if (结果.op !== '摘要') throw new Error('外壳 SQLite Worker 返回了不匹配的结果')
-    return { 迁移名列表: 结果.migrations, 完整性问题: 结果.integrityProblem ?? undefined }
+    return {
+      迁移名列表: 结果.migrations,
+      迁移列表: 结果.migrationEntries,
+      完整性问题: 结果.integrityProblem ?? undefined,
+    }
   }
 
   /** 把源槽的数据库文件复制成新文件 (整个过程在 Worker 内, 字节不经过页面). 源库为空时不创建新库 */

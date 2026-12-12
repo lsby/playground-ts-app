@@ -45,7 +45,12 @@ export let 外壳SQLite成功结果模式 = z.discriminatedUnion('op', [
   z.object({ op: z.literal('导出'), bytes: z.instanceof(Uint8Array) }).strict(),
   z.object({ op: z.literal('导入') }).strict(),
   z
-    .object({ op: z.literal('摘要'), migrations: z.array(z.string()), integrityProblem: z.string().nullable() })
+    .object({
+      op: z.literal('摘要'),
+      migrations: z.array(z.string()),
+      migrationEntries: z.array(z.object({ name: z.string(), checksum: z.string() }).strict()),
+      integrityProblem: z.string().nullable(),
+    })
     .strict(),
   z.object({ op: z.literal('复制') }).strict(),
   z

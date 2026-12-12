@@ -92,7 +92,7 @@ export let 补丁载荷模式 = z
       .object({
         // 适用的版本号 (当前指针所指的版本), 至少一个
         versions: z.array(版本号模式).min(1),
-        // 非 null 时, 当前版本清单的 latestMigration 必须与之相同
+        // 非 null 时, 当前版本清单的迁移列表的最后一项必须与之相同 (清单没有迁移列表时拒绝, 不用 latestMigration 兜底)
         latestMigration: z.string().min(1).nullable(),
       })
       .strict(),
@@ -126,13 +126,18 @@ export function 检查补丁适用(
   载荷: 补丁载荷,
   项目标识: string,
   当前版本: 版本号,
-  当前清单: Pick<版本清单, 'latestMigration'>,
+  当前清单: Pick<版本清单, 'migrations'>,
 ): string | undefined {
   if (载荷.project !== 项目标识) return `补丁属于项目 ${载荷.project}, 与当前项目 ${项目标识} 不符`
   if (载荷.applicable.versions.includes(当前版本) === false)
     return `补丁只适用于版本 ${载荷.applicable.versions.join(', ')}, 当前版本是 ${当前版本}`
-  if (载荷.applicable.latestMigration !== null && 载荷.applicable.latestMigration !== 当前清单.latestMigration)
-    return `补丁要求最新迁移为 ${载荷.applicable.latestMigration}, 当前是 ${当前清单.latestMigration}`
+  if (载荷.applicable.latestMigration !== null) {
+    if (当前清单.migrations === undefined)
+      return `版本 ${当前版本} 过旧, 无法校验迁移: 清单没有迁移列表, 拒绝应用要求迁移条件的补丁`
+    let 最新迁移 = 当前清单.migrations.at(-1)?.name
+    if (载荷.applicable.latestMigration !== 最新迁移)
+      return `补丁要求最新迁移为 ${载荷.applicable.latestMigration}, 当前是 ${最新迁移 ?? '无'}`
+  }
   return undefined
 }
 

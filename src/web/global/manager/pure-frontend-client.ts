@@ -1,9 +1,9 @@
 import { 项目标识 } from '../../../app/meta-info'
-import { 纯前端数据库锁名 } from '../../offline/offline-protocol'
+import { 纯前端数据库锁名, 运行锁控制句柄名 } from '../../offline/offline-protocol'
 import { 脱敏请求头, 获得请求体摘要 } from './api-log'
 import { 解析接口响应 } from './api-response'
 
-export type 纯前端Worker响应 = { id: number; status: number; body: string }
+export type 纯前端Worker响应 = { id: number; status: number; body: string; slotSwitched?: true }
 export type 纯前端Worker请求 =
   | { path: string; headers: Record<string, string>; method: string; body: string }
   | { command: 'reset-admin-password'; password: string }
@@ -30,6 +30,8 @@ function 获得纯前端Worker(): Worker {
     })
     纯前端Worker = 当前Worker
     当前Worker.addEventListener('message', (event: MessageEvent<纯前端Worker响应>) => {
+      // Worker 发现当前指针已不是它打开的槽 (版本或数据库已切换): 终止并刷新页面, 由启动器把页面带到当前版本
+      if (event.data.slotSwitched === true) 页面需要刷新()
       let 等待项 = 纯前端等待请求.get(event.data.id)
       if (等待项 === undefined) return
       纯前端等待请求.delete(event.data.id)
@@ -42,6 +44,12 @@ function 获得纯前端Worker(): Worker {
     })
   }
   return 纯前端Worker
+}
+
+function 页面需要刷新(): void {
+  终止纯前端Worker(new Error('本地数据库已切换到其他版本, 页面将刷新'))
+  已冻结 = true
+  location.reload()
 }
 
 function 结束全部等待请求(原因: unknown): void {
@@ -125,12 +133,27 @@ export function 解冻纯前端接口(): void {
   已冻结 = false
 }
 
-export function 使用纯前端数据库锁<T>(任务: () => Promise<T>): Promise<T> {
-  if (已冻结 === true) return Promise.reject(new Error('正在升级, 本地数据库暂不可用, 请稍候'))
+/** 不排队等数据库锁: 立即冻结并终止 API Worker (页面版本已落后, 马上要刷新时用) */
+export function 立即冻结并终止纯前端接口(): void {
+  已冻结 = true
+  终止纯前端Worker(new Error('页面版本已落后, 本地数据库暂不可用'))
+}
+
+/** 被启动器注入的运行锁引导脚本管理的页面, 本地接口要等它取得运行锁 (并核对过页面版本) 后才放行 */
+async function 等待运行锁就绪(): Promise<void> {
+  let 句柄: unknown = Reflect.get(window, 运行锁控制句柄名)
+  if (typeof 句柄 !== 'object' || 句柄 === null) return
+  let 就绪: unknown = Reflect.get(句柄, 'ready')
+  if (就绪 instanceof Promise) await 就绪
+}
+
+export async function 使用纯前端数据库锁<T>(任务: () => Promise<T>): Promise<T> {
+  await 等待运行锁就绪()
+  if (已冻结 === true) throw new Error('正在升级, 本地数据库暂不可用, 请稍候')
   if ('locks' in navigator === false) {
-    return Promise.reject(new Error('当前浏览器不支持 Web Locks API，无法安全地在多个页面间使用本地数据库'))
+    throw new Error('当前浏览器不支持 Web Locks API，无法安全地在多个页面间使用本地数据库')
   }
-  return navigator.locks.request<T>(
+  return await navigator.locks.request<T>(
     纯前端数据库锁名称,
     { mode: 'exclusive' },
     任务 as unknown as LockGrantedCallback<T>,

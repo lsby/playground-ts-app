@@ -7,6 +7,8 @@ import {
   当前指针模式,
   数据库槽,
   数据库槽模式,
+  旧版本登记模式,
+  旧版本缓存名,
   框架库名称,
   框架库表名,
   框架库键,
@@ -294,21 +296,53 @@ export class 离线存储 {
     await 等待事务(事务)
   }
 
-  /** 在一个事务内读取并删除 "待清除登录令牌" 标记. 返回标记是否存在; 多个页面同时调用时只有一个会得到 true */
-  public async 取走待清除登录令牌标记(): Promise<boolean> {
+  /**
+   * 启动器协议 2 的幂等升级: 给没有 cacheName 的旧登记补上按旧规则推导的缓存名 (旧启动器每个版本一个固定缓存名).
+   * 读到的记录先按旧契约校验, 补完后再按新契约校验; 整个过程在一个事务里, 已经有 cacheName 的记录不动. 返回补了几条
+   */
+  public async 补全旧版本登记缓存名(): Promise<number> {
     let 库 = await this.打开(false)
-    if (库 === undefined) return false
-    let 事务 = 库.transaction(框架库表名.键值, 'readwrite')
-    let 仓库 = 事务.objectStore(框架库表名.键值)
-    let 存在 = false
-    let 读取 = 仓库.get(框架库键.待清除登录令牌)
-    读取.onsuccess = (): void => {
-      if (读取.result === undefined) return
-      存在 = true
-      仓库.delete(框架库键.待清除登录令牌)
+    if (库 === undefined) return 0
+    let 事务 = 库.transaction(框架库表名.版本登记, 'readwrite')
+    let 仓库 = 事务.objectStore(框架库表名.版本登记)
+    let 数量 = 0
+    let 失败: unknown
+    await new Promise<void>((resolve) => {
+      let 游标请求 = 仓库.openCursor()
+      游标请求.onsuccess = (): void => {
+        let 游标 = 游标请求.result
+        if (游标 === null) {
+          resolve()
+          return
+        }
+        try {
+          let 原始: unknown = 游标.value
+          if (typeof 原始 === 'object' && 原始 !== null && 'cacheName' in 原始) {
+            版本登记模式.parse(原始)
+          } else {
+            let 旧 = 旧版本登记模式.parse(原始)
+            游标.update(版本登记模式.parse({ ...旧, cacheName: 旧版本缓存名(this.项目标识, 旧.version) }))
+            数量++
+          }
+          游标.continue()
+        } catch (错误) {
+          失败 = 错误
+          事务.abort()
+          resolve()
+        }
+      }
+      游标请求.onerror = (): void => {
+        失败 = 游标请求.error ?? new Error('读取版本登记失败')
+        resolve()
+      }
+    })
+    try {
+      await 等待事务(事务)
+    } catch (错误) {
+      throw 失败 ?? 错误
     }
-    await 等待事务(事务)
-    return 存在
+    if (失败 !== undefined) throw 失败
+    return 数量
   }
 
   public 关闭(): void {

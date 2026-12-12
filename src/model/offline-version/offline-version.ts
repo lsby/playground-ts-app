@@ -2,7 +2,8 @@ import { z } from 'zod'
 
 // 纯前端离线版本框架的数据契约. 设计见 doc/framework/pwa-offline-design.md
 
-export let 启动器协议版本 = 1
+// 协议 2: 版本登记记录增加 cacheName (每次安装或修复都写入新的不可变缓存名); 登录令牌改用代数判断失效; 版本清单可带完整迁移列表
+export let 启动器协议版本 = 2
 
 export let 版本号模式 = z.string().regex(/^\d+\.\d+\.\d+$/u)
 export type 版本号 = z.infer<typeof 版本号模式>
@@ -30,6 +31,10 @@ export let 版本列表文件名 = 'versions.json'
 export let 版本列表签名文件名 = 'versions.sig'
 export let 版本目录前缀 = 'v/'
 
+// 版本包携带的数据库迁移 (名称与校验和, 按迁移链顺序). 校验和的算法与浏览器端 local-schema.ts 一致
+export let 迁移条目模式 = z.object({ name: z.string().min(1), checksum: sha256模式 }).strict()
+export type 迁移条目 = z.infer<typeof 迁移条目模式>
+
 // 版本清单: 签名对象是 manifest.json 文件的原始字节
 export let 版本清单模式 = z
   .object({
@@ -37,11 +42,17 @@ export let 版本清单模式 = z
     version: 版本号模式,
     minLauncherProtocol: z.number().int().positive(),
     latestMigration: z.string(),
+    // 完整迁移列表. 旧版本的清单没有它: 没有它的版本无法校验迁移, 导入备份一律拒绝 (见 检查备份迁移兼容)
+    migrations: z.array(迁移条目模式).optional(),
     gitCommit: z.string(),
     entry: 相对路径模式,
     files: z.array(z.object({ path: 相对路径模式, sha256: sha256模式, size: z.number().int().nonnegative() }).strict()),
   })
   .strict()
+  .refine(
+    (清单): boolean => 清单.migrations === undefined || 清单.migrations.at(-1)?.name === 清单.latestMigration,
+    'latestMigration 必须等于迁移列表的最后一项',
+  )
 export type 版本清单 = z.infer<typeof 版本清单模式>
 
 // 版本列表: 服务器只放最新版本. 签名对象是 versions.json 文件的原始字节
@@ -57,8 +68,22 @@ export function 版本目录(版本: 版本号): string {
   return `${版本目录前缀}${版本号模式.parse(版本)}/`
 }
 
-export function 版本缓存名(项目标识: string, 版本: 版本号): string {
+/** 旧启动器 (协议 1) 的缓存命名规则: 每个版本一个固定的缓存名. 只用于启动器激活时给旧登记补 cacheName */
+export function 旧版本缓存名(项目标识: string, 版本: 版本号): string {
   return `${项目标识}-app-${版本号模式.parse(版本)}`
+}
+
+/** 每次安装或修复生成一个新的, 之后不再改动的缓存名. 登记记录里的 cacheName 才是启动器取文件的依据 */
+export function 生成版本缓存名(项目标识: string, 版本: 版本号): string {
+  return `${项目标识}-app-${版本号模式.parse(版本)}-${crypto.randomUUID().replaceAll('-', '')}`
+}
+
+/** 判断缓存名是不是版本缓存 (新旧两种命名都算), 用于清理没有登记引用的残留 */
+export function 是版本缓存名(项目标识: string, 缓存名: string): boolean {
+  return (
+    缓存名.startsWith(`${项目标识}-app-`) &&
+    /^\d+\.\d+\.\d+(?:-[0-9a-f]{32})?$/u.test(缓存名.slice(`${项目标识}-app-`.length))
+  )
 }
 
 export function 清单总大小(清单: 版本清单): number {
@@ -74,9 +99,16 @@ export let 版本登记模式 = z
     manifest: 版本清单模式,
     // 只有为 true 时, 对应的缓存才被承认
     verified: z.literal(true),
+    // 本登记承认的缓存名. 每次安装或修复都写入新缓存, 核对完整后在一个事务里改写它, 提交后才删旧缓存, 所以任何时刻它指向的缓存都是完整的
+    cacheName: z.string().min(1),
   })
   .strict()
 export type 版本登记 = z.infer<typeof 版本登记模式>
+
+// 协议 1 的登记记录 (没有 cacheName). 只允许出现在启动器激活时的升级函数里, 其余代码一律使用 版本登记模式
+export let 旧版本登记模式 = z
+  .object({ version: 版本号模式, installedAt: z.number().int(), manifest: 版本清单模式, verified: z.literal(true) })
+  .strict()
 
 export let 数据库槽模式 = z
   .object({
@@ -165,16 +197,38 @@ export let 框架库表名 = {
   运行日志: 'logs',
   维护日志: 'maintenance-logs',
 } as const
-export let 框架库键 = {
-  当前指针: 'current',
-  升级日志: 'upgrade-journal',
-  启动器协议: 'launcher-protocol',
-  // 切换当前指针的事务同时写入. 页面启动时看到它就清除登录令牌并删除标记 (取走标记是一个事务, 只有一个页面会清除)
-  待清除登录令牌: 'pending-clear-token',
-} as const
+export let 框架库键 = { 当前指针: 'current', 升级日志: 'upgrade-journal', 启动器协议: 'launcher-protocol' } as const
 
 export function 框架库名称(项目标识: string): string {
   return `${项目标识}-offline`
+}
+
+/**
+ * 判断备份里已应用的迁移能否导入到某个版本: 每个迁移都必须在该版本的迁移列表里且校验和一致, 并且构成迁移链的合法前缀
+ * (列表前 k 项恰好都已应用, 不多不少). 版本没有迁移列表 (旧清单) 时一律拒绝. 不用名称的字典序判断
+ */
+export function 检查备份迁移兼容(
+  已应用: Array<{ name: string; checksum?: string }>,
+  版本清单值: 版本清单,
+  版本: string,
+): string | undefined {
+  let 链 = 版本清单值.migrations
+  if (链 === undefined) return `版本 ${版本} 过旧, 无法校验迁移: 该版本的清单没有迁移列表, 拒绝导入备份`
+  let 链序号 = new Map(链.map((项, 序号): [string, number] => [项.name, 序号]))
+  let 命中序号: number[] = []
+  for (let 项 of 已应用) {
+    let 序号 = 链序号.get(项.name)
+    if (序号 === undefined) return `备份的数据库含有版本 ${版本} 不认识的迁移 ${项.name}, 备份文件与版本不匹配`
+    let 期望 = 链[序号]
+    if (项.checksum !== undefined && 期望?.checksum !== 项.checksum)
+      return `备份里的迁移 ${项.name} 与版本 ${版本} 的校验和不一致`
+    命中序号.push(序号)
+  }
+  if (new Set(命中序号).size !== 命中序号.length) return '备份的迁移记录有重复项'
+  let 排序 = [...命中序号].sort((甲, 乙) => 甲 - 乙)
+  if (排序.some((序号, 位置) => 序号 !== 位置))
+    return `备份的迁移不是版本 ${版本} 迁移链的前缀 (中间缺少迁移), 备份文件与版本不匹配`
+  return undefined
 }
 
 /**

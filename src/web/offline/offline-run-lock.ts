@@ -1,11 +1,22 @@
+import { z } from 'zod'
 import { 项目标识 } from '../../app/meta-info'
 import { 创建元素 } from '../global/tools/create-element'
 import { 派发离线事件 } from './offline-events'
-import { 从路径解析版本, 升级消息模式, 升级频道名, 校验查询参数名, 运行锁名 } from './offline-protocol'
+import {
+  从路径解析版本,
+  升级消息模式,
+  升级频道名,
+  校验查询参数名,
+  运行锁名,
+  运行锁控制句柄,
+  运行锁控制句柄名,
+} from './offline-protocol'
 import { 离线存储 } from './offline-store'
 
 // 业务标签页在升级和回退中的协作: 持有运行锁 (shared), 收到 "请退出" 后冻结本地接口, 终止 API Worker, 释放运行锁并显示遮罩;
-// 之后重新排队等运行锁 (排在升级页的独占请求后面), 拿到时说明升级已结束或已取消
+// 之后重新排队等运行锁 (排在升级页的独占请求后面), 拿到时说明升级已结束或已取消.
+// 运行锁由启动器注入的内联脚本在任何业务脚本之前取得 (见 launcher-run-lock-script.ts), 本模块初始化时接管它.
+// 每次成功取得共享锁 (无论之前是否冻结过) 都核对页面版本与当前指针, 不一致就终止 Worker 并刷新; 并执行页面注册的 "取得锁后" 回调
 
 let 重新排队延迟毫秒 = 200
 // 冻结期间排队等运行锁时, 每隔这么久放弃并重新排队一次.
@@ -20,6 +31,21 @@ let 释放运行锁: (() => void) | undefined
 let 当前排队: AbortController | undefined
 let 遮罩宿主: HTMLElement | undefined
 let 存储: 离线存储 | undefined
+let 取得锁后回调: (() => Promise<void>) | undefined
+// 接管时锁还在排队: 取得锁并核对通过后调用, 放行等待运行锁的本地接口
+let 标记就绪: (() => void) | undefined
+
+let 运行锁句柄模式 = z.object({
+  ready: z.custom<Promise<void>>((值) => 值 instanceof Promise),
+  takeOver: z.custom<运行锁控制句柄['takeOver']>((值) => typeof 值 === 'function'),
+})
+
+function 读取内联运行锁句柄(): 运行锁控制句柄 | undefined {
+  let 原始: unknown = Reflect.get(window, 运行锁控制句柄名)
+  if (原始 === undefined) return undefined
+  let 句柄 = 运行锁句柄模式.parse(原始)
+  return { ready: 句柄.ready, takeOver: 句柄.takeOver }
+}
 
 /** 校验模式: 升级页在隐藏 iframe 中以新版本启动本页. 此模式不参与运行锁, 也不响应 "请退出" */
 export function 读取校验日志id(): string | undefined {
@@ -84,17 +110,34 @@ function 刷新到新版本(): void {
   location.reload()
 }
 
-/** 冻结期间重新拿到运行锁: 升级已结束 (版本变了就刷新) 或已取消 (解冻继续用) */
-async function 升级结束后恢复(): Promise<void> {
+async function 立即终止本地接口(): Promise<void> {
+  let { 立即冻结并终止纯前端接口 } = await import('../global/manager/pure-frontend-client')
+  立即冻结并终止纯前端接口()
+}
+
+/** 每次成功取得共享锁后调用: 页面版本与当前指针不一致就终止 Worker 并刷新 (返回 false); 否则执行 "取得锁后" 回调 */
+async function 取得共享锁后核对(): Promise<boolean> {
   存储 ??= new 离线存储(项目标识)
   let 指针 = await 存储.读当前指针()
   if (指针 !== undefined && 页面版本 !== undefined && 指针.version !== 页面版本) {
+    await 立即终止本地接口()
     刷新到新版本()
-    return
+    return false
   }
-  冻结中 = false
-  await 解冻本地接口()
-  移除遮罩()
+  await 取得锁后回调?.()
+  return true
+}
+
+/** 取得共享锁后: 核对通过时, 之前冻结过的 (升级已取消, 或升级与本页版本无关) 解冻继续用 */
+async function 取得共享锁后处理(): Promise<void> {
+  if (已切换 === true) return
+  if ((await 取得共享锁后核对()) === false) return
+  if (冻结中 === true) {
+    冻结中 = false
+    await 解冻本地接口()
+    移除遮罩()
+  }
+  标记就绪?.()
 }
 
 function 申请运行锁(仅立即: boolean): void {
@@ -116,7 +159,7 @@ function 申请运行锁(仅立即: boolean): void {
         申请运行锁(false)
         return
       }
-      if (冻结中 === true && 已切换 === false) await 升级结束后恢复()
+      await 取得共享锁后处理().catch((错误: unknown): void => console.error('取得运行锁后的核对失败', 错误))
       // 持有到页面关闭 (或收到请退出主动释放)
       await new Promise<void>((resolve) => {
         释放运行锁 = resolve
@@ -149,11 +192,15 @@ async function 响应请退出(): Promise<void> {
   申请运行锁(false)
 }
 
-/** 页面被启动器控制时调用一次. 校验模式与不在启动器管理路径下的页面不参与 */
-export function 启动运行锁协调(): void {
+/**
+ * 页面被启动器控制时调用一次. 校验模式与不在启动器管理路径下的页面不参与.
+ * 优先接管内联脚本已经取得的运行锁; 取不到句柄 (HTML 没有被注入脚本) 时自己申请
+ */
+export function 启动运行锁协调(选项: { 取得锁后: () => Promise<void> }): void {
   if (已启动 === true || 页面版本 === undefined || 读取校验日志id() !== undefined) return
   if ('locks' in navigator === false) throw new Error('当前浏览器不支持 Web Locks API, 无法使用离线版本')
   已启动 = true
+  取得锁后回调 = 选项.取得锁后
 
   let 频道 = new BroadcastChannel(升级频道名)
   频道.onmessage = (事件: MessageEvent<unknown>): void => {
@@ -178,5 +225,21 @@ export function 启动运行锁协调(): void {
         return
     }
   }
-  申请运行锁(true)
+  let 句柄 = 读取内联运行锁句柄()
+  if (句柄 === undefined) {
+    console.error('页面没有启动器注入的运行锁句柄, 自行申请运行锁')
+    申请运行锁(true)
+    return
+  }
+  let 接管结果 = 句柄.takeOver()
+  if (接管结果.held === true) {
+    释放运行锁 = 接管结果.release
+    void 取得共享锁后处理().catch((错误: unknown): void => console.error('取得运行锁后的核对失败', 错误))
+    return
+  }
+  // 接管时锁不在手上 (升级正在进行, 或刚好有独占请求排在前面): 显示遮罩并排队, 本地接口继续等待 (不拒绝), 拿到锁并核对版本后才放行
+  标记就绪 = 接管结果.markReady
+  冻结中 = true
+  显示遮罩('正在切换版本, 请稍候')
+  申请运行锁(false)
 }

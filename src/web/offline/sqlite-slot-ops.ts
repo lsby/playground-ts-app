@@ -123,6 +123,8 @@ export function 评估完整性结果(完整性行: unknown, 外键违规数: nu
 export type 槽摘要 = {
   // _prisma_migrations 中已完成且未回滚的迁移名, 按开始时间排序
   迁移名列表: string[]
+  // 同一批迁移的名称与校验和 (导入备份时与目标版本的迁移列表核对)
+  迁移列表: Array<{ name: string; checksum: string }>
   // 完整性检查发现的问题; undefined 表示通过
   完整性问题: string | undefined
 }
@@ -134,16 +136,20 @@ export async function 读取槽摘要(文件名: string): Promise<槽摘要> {
     let 表 = await query(核心, `SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_prisma_migrations'`)
     if (表.length === 0) throw new Error('数据库中没有迁移记录表 _prisma_migrations')
     let 迁移行 = z
-      .array(z.object({ migration_name: z.string().min(1) }).strict())
+      .array(z.object({ migration_name: z.string().min(1), checksum: z.string() }).strict())
       .parse(
         await query(
           核心,
-          'SELECT migration_name FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY started_at',
+          'SELECT migration_name, checksum FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY started_at, rowid',
         ),
       )
     let 完整性行 = await query(核心, 'PRAGMA integrity_check')
     let 外键行 = await query(核心, 'PRAGMA foreign_key_check')
-    return { 迁移名列表: 迁移行.map((行) => 行.migration_name), 完整性问题: 评估完整性结果(完整性行, 外键行.length) }
+    return {
+      迁移名列表: 迁移行.map((行) => 行.migration_name),
+      迁移列表: 迁移行.map((行) => ({ name: 行.migration_name, checksum: 行.checksum })),
+      完整性问题: 评估完整性结果(完整性行, 外键行.length),
+    }
   } finally {
     await close(核心)
   }

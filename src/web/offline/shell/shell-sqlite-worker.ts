@@ -31,7 +31,12 @@ async function 执行(请求: 外壳SQLite请求): Promise<成功结果> {
     }
     case '摘要': {
       let 摘要 = await 读取槽摘要(请求.fileName)
-      return { op: '摘要', migrations: 摘要.迁移名列表, integrityProblem: 摘要.完整性问题 ?? null }
+      return {
+        op: '摘要',
+        migrations: 摘要.迁移名列表,
+        migrationEntries: 摘要.迁移列表,
+        integrityProblem: 摘要.完整性问题 ?? null,
+      }
     }
     case '复制':
       await 复制数据库(请求.fileName, 请求.targetFileName)

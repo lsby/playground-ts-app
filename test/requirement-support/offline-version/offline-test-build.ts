@@ -6,6 +6,7 @@ import {
   外壳源码入口,
   组装离线产物,
   计算初始数据库文件名,
+  读取迁移列表,
   验证离线产物,
 } from '../../../scripts/public/offline/build-offline'
 import { 打包版本目录 } from '../../../scripts/public/offline/package-core'
@@ -193,7 +194,8 @@ async function 实际组装站点(选项: 站点选项): Promise<string> {
     版本: 选项.版本,
     gitCommit: 'offline-requirement-test',
     配置: { 私钥: 获得主密钥().私钥, 公钥列表: [获得主密钥().公钥] },
-    ...(变体 === '迁移失败' ? { 最新迁移名: 失败迁移名 } : {}),
+    // 失败迁移只存在于这份构建输出里, 校验和是注入时写死的 (见 注入失败迁移)
+    ...(变体 === '迁移失败' ? { 迁移列表: [...读取迁移列表(), { name: 失败迁移名, checksum: 'f'.repeat(64) }] } : {}),
   })
   验证离线产物(站点目录, [获得主密钥().公钥])
   return 站点目录
@@ -288,4 +290,18 @@ export function 构建未开启离线的站点(): Promise<string> {
     )
     return 目录
   })
+}
+
+/** 模拟旧版本的清单: 去掉迁移列表 (旧启动器时代构建的版本没有它) 并用主密钥重新签名. 返回新站点目录 */
+export function 构造无迁移列表站点(源目录: string, 版本: 版本号, 名称: string): string {
+  let 目标 = 复制站点(源目录, 名称)
+  let 清单文件 = path.join(目标, 版本目录(版本), 'manifest.json')
+  let { migrations: _去掉, ...其余 } = 版本清单模式.parse(JSON.parse(fs.readFileSync(清单文件, 'utf8')))
+  fs.writeFileSync(清单文件, `${JSON.stringify(其余, null, 2)}\n`)
+  fs.writeFileSync(
+    path.join(目标, 版本目录(版本), 'manifest.sig'),
+    `${签名(获得主密钥().私钥, fs.readFileSync(清单文件))}\n`,
+    'utf8',
+  )
+  return 目标
 }

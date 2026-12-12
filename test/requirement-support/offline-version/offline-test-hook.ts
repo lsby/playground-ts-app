@@ -14,7 +14,7 @@ import type { Socket } from 'node:net'
  *  写入:指针:<版本> / 落盘:指针:<版本>
  *  写入:槽登记:<原因> / 落盘:槽登记:<原因>
  *  写入:版本登记:<版本> / 落盘:版本登记:<版本>
- *  写入:令牌标记 / 落盘:令牌标记
+ *  写入:缓存:<缓存名>:<序号>                   (版本缓存 <项目标识>-app-* 的 Cache.put, 只上报前几次和每 20 次; 安装包安装在页面里写缓存)
  *  写入:日志删除 / 落盘:日志删除
  *  槽库打开:<库名> / 删库:<库名>              (数据库槽的 IndexedDB 库, 库名 slot-*.db)
  *  写入:槽块:<库名>:<序号> / 落盘:槽块:<库名>:<序号>   (数据库文件的块写入, 只上报前几次和每 200 次)
@@ -45,7 +45,6 @@ function 生成钩子脚本(端口: number): string {
       if (表名 === 'kv') {
         if (键 === 'upgrade-journal') return '日志:' + (值 && 值.stage);
         if (键 === 'current') return '指针:' + (值 && 值.version);
-        if (键 === 'pending-clear-token') return '令牌标记';
       }
       if (表名 === 'slots') return '槽登记:' + (值 && 值.reason);
       if (表名 === 'versions') return '版本登记:' + (值 && 值.version);
@@ -109,6 +108,26 @@ function 生成钩子脚本(端口: number): string {
     IDBFactory.prototype.deleteDatabase = function (名称) {
       if (是槽库(名称)) 通知('删库:' + 名称);
       return 原删库.apply(this, arguments);
+    };
+  }
+  if (typeof Cache !== 'undefined' && typeof CacheStorage !== 'undefined') {
+    var 缓存名表 = new WeakMap();
+    var 缓存写入计数 = {};
+    var 原缓存打开 = CacheStorage.prototype.open;
+    CacheStorage.prototype.open = function (名称) {
+      return 原缓存打开.apply(this, arguments).then(function (缓存) {
+        缓存名表.set(缓存, 名称);
+        return 缓存;
+      });
+    };
+    var 原缓存put = Cache.prototype.put;
+    Cache.prototype.put = function () {
+      var 名称 = 缓存名表.get(this);
+      if (typeof 名称 === 'string' && 名称.indexOf('-app-') >= 0) {
+        var n = (缓存写入计数[名称] = (缓存写入计数[名称] || 0) + 1);
+        if (n <= 8 || n % 20 === 0) 通知('写入:缓存:' + 名称 + ':' + n);
+      }
+      return 原缓存put.apply(this, arguments);
     };
   }
   if (typeof BroadcastChannel !== 'undefined') {

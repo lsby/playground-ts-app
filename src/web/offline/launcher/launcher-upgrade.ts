@@ -1,7 +1,13 @@
 /// <reference lib="webworker" />
 
 import { 项目标识 } from '../../../app/meta-info'
-import { 升级日志, 框架库键, 检查可升级, 清单总大小, 版本缓存名 } from '../../../model/offline-version/offline-version'
+import {
+  升级日志,
+  框架库键,
+  检查可升级,
+  清单总大小,
+  生成版本缓存名,
+} from '../../../model/offline-version/offline-version'
 import { 读取槽数据库大小 } from '../offline-slot-file'
 import { 存储 } from './launcher-context'
 import { 下载版本包, 广播阶段, 拉取最新版本清单, 检查空间 } from './launcher-install'
@@ -52,7 +58,7 @@ export async function 升级下载(日志id: string): Promise<{ downloadedNew: b
   广播阶段('检查空间', 清单)
   await 检查空间(清单总大小(清单) + 数据库字节)
 
-  let 缓存名 = 版本缓存名(项目标识, 版本)
+  let 缓存名 = 生成版本缓存名(项目标识, 版本)
   try {
     await 下载版本包(清单, 版本根, 缓存名)
     广播阶段('写入记录', 清单)
@@ -60,7 +66,7 @@ export async function 升级下载(日志id: string): Promise<{ downloadedNew: b
       {
         仓库: 'versions',
         类型: '写入',
-        值: { version: 版本, installedAt: Date.now(), manifest: 清单, verified: true },
+        值: { version: 版本, installedAt: Date.now(), manifest: 清单, verified: true, cacheName: 缓存名 },
       },
       { 仓库: 'kv', 类型: '写入', 键: 框架库键.升级日志, 值: { ...日志, stage: '已下载', downloadedNew: true } },
     ])

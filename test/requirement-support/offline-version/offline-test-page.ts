@@ -21,8 +21,9 @@ export let 框架库快照模式 = z
     存在: z.boolean(),
     指针: z.object({ version: z.string(), slotId: z.string() }).passthrough().nullable(),
     升级日志: z.object({ id: z.string(), stage: z.string(), toVersion: z.string() }).passthrough().nullable(),
-    待清除登录令牌: z.boolean(),
     版本们: z.array(z.string()),
+    // 版本登记里承认的缓存名 (旧启动器留下的登记没有 cacheName, 为 null)
+    登记缓存们: z.array(z.object({ version: z.string(), cacheName: z.string().nullable() }).strict()),
     槽们: z.array(槽模式),
     运行日志们: z.array(z.object({ source: z.string(), level: z.string(), message: z.string() }).passthrough()),
     维护日志们: z.array(z.object({ operation: z.string(), detail: z.string(), success: z.boolean() }).passthrough()),
@@ -39,7 +40,7 @@ export let 读取框架库脚本 = `async (_元素, 库名) => {
     请求.onsuccess = () => 完成(请求.result)
     请求.onerror = () => { if (不存在) 完成(null); else 失败(请求.error) }
   })
-  if (库 === null) return { 存在: false, 指针: null, 升级日志: null, 待清除登录令牌: false, 版本们: [], 槽们: [], 运行日志们: [], 维护日志们: [], 缓存名们 }
+  if (库 === null) return { 存在: false, 指针: null, 升级日志: null, 版本们: [], 登记缓存们: [], 槽们: [], 运行日志们: [], 维护日志们: [], 缓存名们 }
   let 读全部 = (表) => new Promise((完成, 失败) => {
     let 请求 = 库.transaction(表, 'readonly').objectStore(表).getAll()
     请求.onsuccess = () => 完成(请求.result)
@@ -54,8 +55,8 @@ export let 读取框架库脚本 = `async (_元素, 库名) => {
     存在: true,
     指针: await 读键('current'),
     升级日志: await 读键('upgrade-journal'),
-    待清除登录令牌: (await 读键('pending-clear-token')) === true,
     版本们: (await 读全部('versions')).map((登记) => 登记.version),
+    登记缓存们: (await 读全部('versions')).map((登记) => ({ version: 登记.version, cacheName: 登记.cacheName ?? null })),
     槽们: await 读全部('slots'),
     运行日志们: await 读全部('logs'),
     维护日志们: await 读全部('maintenance-logs'),
@@ -73,6 +74,14 @@ window.prompt = () => {
   let 值 = 队列.shift();
   sessionStorage.setItem('offline-test-prompt-queue', JSON.stringify(队列));
   return 值 === undefined ? null : 值;
+};
+// 测试注入: sessionStorage 里 offline-test-fail-token-clear 为 1 时, 清除登录令牌的 localStorage.removeItem 抛出 SecurityError
+// (模拟存储被禁用), 用来验证提交之后的收尾失败不会影响已生效的操作
+let 原移除 = Storage.prototype.removeItem;
+Storage.prototype.removeItem = function (键) {
+  if (this === window.localStorage && sessionStorage.getItem('offline-test-fail-token-clear') === '1' && String(键).endsWith('-api-token'))
+    throw new DOMException('测试注入: 禁止清除登录令牌', 'SecurityError');
+  return 原移除.call(this, 键);
 };
 `
 
@@ -325,7 +334,19 @@ export async function 损坏版本缓存里的页面(引擎: 离线测试引擎,
   return await 在页面求值(
     引擎,
     `async (_元素, 参数) => {
-      let 缓存 = await caches.open(参数.缓存名)
+      // 版本缓存名以版本登记里的 cacheName 为准
+      let 库 = await new Promise((完成, 失败) => {
+        let 请求 = indexedDB.open(参数.库名)
+        请求.onsuccess = () => 完成(请求.result)
+        请求.onerror = () => 失败(请求.error)
+      })
+      let 登记 = await new Promise((完成, 失败) => {
+        let 取 = 库.transaction('versions', 'readonly').objectStore('versions').get(参数.版本)
+        取.onsuccess = () => 完成(取.result)
+        取.onerror = () => 失败(取.error)
+      })
+      库.close()
+      let 缓存 = await caches.open(登记.cacheName)
       let 数量 = 0
       for (let 请求 of await 缓存.keys()) {
         if (!参数.页面们.some((页面) => 请求.url.endsWith('/v/' + 参数.版本 + '/' + 页面))) continue
@@ -335,6 +356,15 @@ export async function 损坏版本缓存里的页面(引擎: 离线测试引擎,
       return 数量
     }`,
     z.number(),
-    { 缓存名: `${项目标识}-app-${版本}`, 版本, 页面们 },
+    { 库名: `${项目标识}-offline`, 版本, 页面们 },
   )
+}
+
+/** 缓存名列表里属于某个版本的版本缓存 (新旧两种命名: <项目标识>-app-<版本> 和带生成 id 的 <项目标识>-app-<版本>-<id>); 不给版本则返回全部版本缓存 */
+export function 筛选版本缓存(缓存名们: string[], 版本?: string): string[] {
+  let 模式 = new RegExp(
+    `^${项目标识}-app-${版本 === undefined ? '\\d+\\.\\d+\\.\\d+' : 版本.replaceAll('.', '\\.')}(?:-[0-9a-f]{32})?$`,
+    'u',
+  )
+  return 缓存名们.filter((名): boolean => 模式.test(名)).sort()
 }

@@ -1,19 +1,27 @@
 import { 项目标识 } from '../../../app/meta-info'
 import { 检查补丁适用, 补丁载荷, 解析补丁外层, 解析补丁载荷 } from '../../../model/offline-version/offline-maintenance'
-import { 登录令牌存储键 } from '../../global/manager/api-token-key'
+import { 清除本机登录令牌存储 } from '../../global/manager/api-token-key'
 import { 读取签名公钥列表 } from '../offline-config'
 import { 验证签名 } from '../offline-crypto'
 import { 记录维护操作 } from '../offline-maintenance-log'
 import { 升级频道名 } from '../offline-protocol'
 import { 读取槽数据库大小 } from '../offline-slot-file'
 import { 离线存储 } from '../offline-store'
-import { 广播升级消息, 广播操作取消, 持有版本操作锁, 版本操作被占用提示, 独占运行锁并执行 } from '../offline-version-op'
+import {
+  广播升级消息,
+  广播操作取消,
+  执行提交后收尾,
+  持有版本操作锁,
+  版本操作被占用提示,
+  独占运行锁并执行,
+} from '../offline-version-op'
 import { 运行JS脚本 } from './js-runner'
 import { 外壳SQLite客户端 } from './shell-sqlite-client'
 import { 丢弃新槽文件, 切换指针操作, 复制为新槽 } from './slot-copy'
 
 // 补丁应用 (恢复页). 先验签再解析载荷, 再检查适用条件; 执行采用 "复制后切换", 与升级同一套思路:
-// 版本操作锁 -> 独占运行锁 -> 当前槽复制成新槽 -> 在新槽上执行 -> 完整性检查 -> 一个事务切换指针 -> 失败就删除新槽, 指针不动
+// 版本操作锁 -> 独占运行锁 -> 当前槽复制成新槽 -> 在新槽上执行 -> 完整性检查 -> 一个事务切换指针.
+// 提交事务之前失败就删除新槽, 指针不动; 提交成功之后新槽就是当前槽, 绝不能再删除它, 令牌清除, 广播, 写日志都放在收尾区, 失败只记日志
 
 export let 补丁操作名 = '应用补丁'
 let 返回值展示上限 = 500
@@ -109,9 +117,11 @@ export async function 应用补丁(载荷: 补丁载荷, 报告: (文字: string
         let 说明 = await 独占运行锁并执行(频道, 操作id, async (): Promise<string> => {
           报告('正在复制当前数据库...')
           let 新槽 = await 复制为新槽(客户端, 当前槽, '补丁结果')
+          let 执行说明: string
+          // 提交之前的任何失败都要丢弃新槽 (新槽没有被任何记录引用, 提交要么整体成功要么整体失败)
           try {
             报告('正在新数据库上执行补丁...')
-            let 执行说明 = await 在新槽上执行(载荷, 客户端, 新槽.fileName, 存储)
+            执行说明 = await 在新槽上执行(载荷, 客户端, 新槽.fileName, 存储)
             报告('正在检查新数据库的完整性...')
             let 检查 = await 客户端.读取摘要(新槽.fileName)
             if (检查.完整性问题 !== undefined) throw new Error(`补丁执行后的数据库未通过检查: ${检查.完整性问题}`)
@@ -119,14 +129,24 @@ export async function 应用补丁(载荷: 补丁载荷, 报告: (文字: string
             if (现指针?.version !== 指针.version || 现指针.slotId !== 指针.slotId)
               throw new Error('提交前当前指针已变化, 放弃应用补丁')
             await 存储.提交事务([{ 仓库: 'slots', 类型: '写入', 值: 新槽 }, ...切换指针操作(新槽)])
-            localStorage.removeItem(登录令牌存储键)
-            广播升级消息(频道, { type: '版本已切换', version: 新槽.version })
-            return `${执行说明}. 已切换到新数据库槽 ${新槽.id}, 旧槽 ${当前槽.id} 原样保留, 可以在槽列表里回退`
           } catch (错误) {
-            // 新槽没有被任何记录引用 (提交要么整体成功要么整体失败), 直接删除
             await 丢弃新槽文件(新槽, 客户端)
             throw 错误
           }
+          // 已提交: 以下是收尾区
+          let 收尾说明: string[] = []
+          for (let 说明 of [
+            await 执行提交后收尾('清除本机登录令牌', 清除本机登录令牌存储),
+            await 执行提交后收尾('广播版本已切换', (): void =>
+              广播升级消息(频道, { type: '版本已切换', version: 新槽.version }),
+            ),
+          ]) {
+            if (说明 !== undefined) 收尾说明.push(说明)
+          }
+          return [
+            `${执行说明}. 已切换到新数据库槽 ${新槽.id}, 旧槽 ${当前槽.id} 原样保留, 可以在槽列表里回退`,
+            ...收尾说明,
+          ].join('. ')
         })
         await 记录维护操作(存储, 补丁操作名, `${摘要}. ${说明}`, true)
         return { 结果: '成功', 说明 }

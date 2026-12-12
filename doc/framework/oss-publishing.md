@@ -117,7 +117,7 @@ npm run task -- pwa:diagnostics -- --file diagnostics.json [--export-db 导出.d
 }
 ```
 
-- `versions`：适用的版本号列表；`latestMigration` 非 null 时要求当前版本清单的最新迁移名与之相同；`kind` 为 `sql` 或 `js`。
+- `versions`：适用的版本号列表；`latestMigration` 非 null 时要求当前版本清单的迁移列表最后一项与之相同 (清单没有迁移列表的旧版本一律拒绝)；`kind` 为 `sql` 或 `js`。
 - 补丁文件是外层 JSON，`payload` 是载荷 JSON 字节的 base64，`signature` 是对载荷原始字节的 Ed25519 签名，与版本共用同一把密钥。
 - 离线安装包是二进制文件：魔数 `LSBYOFP1`，4 字节大端头长度，JSON 头，随后是各文件内容依次拼接（包含 `manifest.json` 与 `manifest.sig`）。包本身不再签名，安装时走与在线安装相同的验签和哈希校验。
 - 构建离线网站时会自动存档当前版本的安装包到 `dist/offline-packages/<版本>-<平台>.lsbyofp`。该目录被 git 忽略，也不在任何平台产物目录内，不会被上传。同一版本在不同平台公共路径不同，包内容也不同，所以按平台分别存档；请自行备份这些文件，服务器上不会保留历史版本。

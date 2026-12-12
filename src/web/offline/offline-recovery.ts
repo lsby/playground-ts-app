@@ -1,5 +1,4 @@
-import { 项目标识 } from '../../app/meta-info'
-import { 框架库键, 版本缓存名, 运行日志 } from '../../model/offline-version/offline-version'
+import { 框架库键, 运行日志 } from '../../model/offline-version/offline-version'
 import { 升级未完成日志, 升级锁名 } from './offline-protocol'
 import { 删除槽数据库 } from './offline-slot-file'
 import { 离线存储 } from './offline-store'
@@ -33,8 +32,9 @@ export async function 清理遗留升级(存储: 离线存储, 选项: { 保留�
     await 删除槽数据库(日志.stagingSlot.fileName)
   }
   if (日志.downloadedNew === true && 选项.保留已下载版本 === false && 指针?.version !== 日志.toVersion) {
+    let 登记 = await 存储.读版本登记(日志.toVersion)
     await 存储.提交事务([{ 仓库: 'versions', 类型: '删除', 键: 日志.toVersion }])
-    await caches.delete(版本缓存名(项目标识, 日志.toVersion))
+    if (登记 !== undefined) await caches.delete(登记.cacheName)
   }
   await 存储.提交事务([{ 仓库: 'kv', 类型: '删除', 键: 框架库键.升级日志 }])
   return '未提交已清理'

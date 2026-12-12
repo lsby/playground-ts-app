@@ -14,11 +14,11 @@ import {
   版本清单,
   版本清单模式,
   版本目录,
-  版本缓存名,
+  生成版本缓存名,
 } from '../../../model/offline-version/offline-version'
 import { 读取初始数据库文件名, 读取签名公钥列表 } from '../offline-config'
 import { 拉取已签名JSON, 计算sha256 } from '../offline-crypto'
-import { 安装进度, 安装进度频道名 } from '../offline-protocol'
+import { 升级锁名, 安装进度, 安装进度频道名 } from '../offline-protocol'
 import { 存储, 获得作用域, 记录日志 } from './launcher-context'
 
 let 并发下载数 = 6
@@ -135,7 +135,8 @@ async function 执行安装(): Promise<版本号> {
   广播阶段('检查空间', 清单)
   await 检查空间(清单总大小(清单))
 
-  let 缓存名 = 版本缓存名(项目标识, 版本)
+  // 每次安装都用新的不可变缓存名; 登记里的 cacheName 才是启动器取文件的依据
+  let 缓存名 = 生成版本缓存名(项目标识, 版本)
   try {
     await 下载版本包(清单, 版本根, 缓存名)
     广播阶段('写入记录', 清单)
@@ -143,7 +144,11 @@ async function 执行安装(): Promise<版本号> {
     let 槽id = crypto.randomUUID()
     // 版本登记, 数据库槽, 当前指针在同一个事务里提交
     await 存储.提交事务([
-      { 仓库: 'versions', 类型: '写入', 值: { version: 版本, installedAt: 现在, manifest: 清单, verified: true } },
+      {
+        仓库: 'versions',
+        类型: '写入',
+        值: { version: 版本, installedAt: 现在, manifest: 清单, verified: true, cacheName: 缓存名 },
+      },
       {
         仓库: 'slots',
         类型: '写入',
@@ -158,10 +163,14 @@ async function 执行安装(): Promise<版本号> {
   return 版本
 }
 
-/** 首次安装. 调用方应通过 串行执行 调用, 结果通过返回值和广播通知 */
+/**
+ * 首次安装. 调用方应通过 串行执行 调用, 结果通过返回值和广播通知.
+ * 全程持有升级锁 (版本操作锁): 下载期间新缓存还没有登记, 另一个启动器实例的残留缓存清理只在能拿到升级锁时才动手, 不会误删它.
+ * 拿锁后重新检查是否已安装 (排队期间可能已有别的实例装完)
+ */
 export async function 首次安装(): Promise<版本号> {
   try {
-    let 版本 = await 执行安装()
+    let 版本 = await navigator.locks.request(升级锁名, { mode: 'exclusive' }, 执行安装)
     await 记录日志('info', `首次安装完成: ${版本}`)
     广播({ type: '完成', version: 版本 })
     return 版本

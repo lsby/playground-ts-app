@@ -6,15 +6,16 @@ import { 启动器协议版本, 外壳清单文件名, 外壳清单模式 } from
 import { 启动器响应, 启动器脚本文件名, 启动器请求模式 } from '../offline-protocol'
 import { 串行执行, 存储, 当前外壳缓存名, 获得作用域, 获得启动器脚本相对路径, 记录日志 } from './launcher-context'
 import { 首次安装 } from './launcher-install'
-import { 恢复未完成的升级, 清理残留缓存, 记录启动器协议 } from './launcher-maintenance'
+import { 升级旧版本登记, 恢复未完成的升级, 清理残留缓存, 记录启动器协议 } from './launcher-maintenance'
 import { 确保已尝试恢复 } from './launcher-recovery-once'
 import { 尝试接管请求 } from './launcher-routes'
 import { 升级下载 } from './launcher-upgrade'
 
 declare let self: ServiceWorkerGlobalScope
 
-// 启动器被唤醒时 (不一定触发 activate) 立即排一次恢复, 必须在任何下载任务排队之前
-void 确保已尝试恢复()
+// 已激活的启动器被唤醒时 (不一定触发 activate) 立即排一次恢复, 必须在任何下载任务排队之前.
+// 新启动器刚安装或在等待激活时脚本也会被求值, 此时旧启动器仍在服务页面, 绝不能提前升级旧登记 (旧启动器读不懂新记录), 所以只在已激活时排
+if (self.serviceWorker.state === 'activated') void 确保已尝试恢复()
 
 async function 安装外壳缓存(): Promise<void> {
   let 根 = 获得作用域().href
@@ -58,6 +59,8 @@ async function 启动时维护(): Promise<void> {
 self.addEventListener('activate', (事件) => {
   事件.waitUntil(
     (async (): Promise<void> => {
+      // 协议升级必须先于接管页面: 之后页面发来的请求读到的登记都已是新契约
+      await 串行执行(升级旧版本登记)
       await self.clients.claim()
       await 串行执行(启动时维护)
     })(),
@@ -70,6 +73,8 @@ self.addEventListener('fetch', (事件) => {
 
 async function 处理请求消息(数据: unknown): Promise<启动器响应> {
   let 请求 = 启动器请求模式.parse(数据)
+  // 保证恢复和旧登记升级排在后面任何下载任务之前
+  await 确保已尝试恢复()
   switch (请求.type) {
     case '查询状态': {
       // 页面启动时顺便尝试恢复, 覆盖启动器一直活着但升级页已崩溃的情况

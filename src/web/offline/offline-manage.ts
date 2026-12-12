@@ -1,4 +1,3 @@
-import { 项目标识 } from '../../app/meta-info'
 import {
   当前指针,
   数据库槽,
@@ -7,7 +6,6 @@ import {
   清单总大小,
   版本号,
   版本登记,
-  版本缓存名,
 } from '../../model/offline-version/offline-version'
 import { 删除槽数据库, 槽数据库名, 读取槽数据库大小 } from './offline-slot-file'
 import { 事务操作, 离线存储 } from './offline-store'
@@ -95,14 +93,18 @@ export async function 执行删除(存储: 离线存储, 计划: 删除计划): 
   let 槽列表 = await 存储.读全部数据库槽()
   let 待删槽 = 槽列表.filter((槽) => 计划.槽id.includes(槽.id))
   if (待删槽.length !== 计划.槽id.length) throw new Error('要删除的数据库槽已不存在, 请刷新后重试')
+  // 删记录之前先取下要删的缓存名 (记录删掉后就查不到了)
+  let 待删缓存名 = (await 存储.读全部版本登记())
+    .filter((登记) => 计划.版本.includes(登记.version))
+    .map((登记) => ({ 版本: 登记.version, 缓存名: 登记.cacheName }))
   await 存储.提交事务([
     ...计划.版本.map((版本): 事务操作 => ({ 仓库: 'versions', 类型: '删除', 键: 版本 })),
     ...计划.槽id.map((槽id): 事务操作 => ({ 仓库: 'slots', 类型: '删除', 键: 槽id })),
   ])
   let 失败: string[] = []
-  for (let 版本 of 计划.版本) {
+  for (let { 版本, 缓存名 } of 待删缓存名) {
     try {
-      await caches.delete(版本缓存名(项目标识, 版本))
+      await caches.delete(缓存名)
     } catch (错误) {
       失败.push(`删除版本 ${版本} 的缓存失败: ${错误 instanceof Error ? 错误.message : String(错误)}`)
     }
@@ -137,13 +139,16 @@ export async function 检查回退前置(存储: 离线存储, 槽id: string): P
   let 指针 = await 存储.读当前指针()
   if (指针 === undefined) throw new Error('尚未安装任何版本')
   let 槽 = await 存储.读数据库槽(槽id)
+  let 登记列表 = await 存储.读全部版本登记()
   let 原因 = 检查可回退(
     槽,
     指针,
-    (await 存储.读全部版本登记()).map((登记) => 登记.version),
+    登记列表.map((登记) => 登记.version),
   )
   if (原因 !== undefined || 槽 === undefined) throw new Error(原因 ?? '数据库槽不存在')
-  if ((await caches.has(版本缓存名(项目标识, 槽.version))) === false)
+  let 目标登记 = 登记列表.find((登记) => 登记.version === 槽.version)
+  if (目标登记 === undefined) throw new Error(`版本 ${槽.version} 没有登记`)
+  if ((await caches.has(目标登记.cacheName)) === false)
     throw new Error(`版本 ${槽.version} 的缓存已缺失, 无法回退, 请用离线安装包修复`)
   if ((await 读取槽数据库大小(槽.fileName)) === 0)
     throw new Error('该数据库槽的文件是空的 (版本从未用它启动过), 不能切换')
@@ -151,7 +156,7 @@ export async function 检查回退前置(存储: 离线存储, 槽id: string): P
 }
 
 /**
- * 切换当前指针到目标槽. 一个事务内同时写入 待清除登录令牌 标记, 提交前再核对指针没有变化.
+ * 切换当前指针到目标槽 (新指针的 switchedAt 是新的令牌代数), 提交前再核对指针没有变化.
  * 当前槽原样保留, 不复制数据
  */
 export async function 提交回退(存储: 离线存储, 槽: 数据库槽, 原指针: 当前指针): Promise<void> {
@@ -165,6 +170,5 @@ export async function 提交回退(存储: 离线存储, 槽: 数据库槽, 原�
       键: 框架库键.当前指针,
       值: { version: 槽.version, slotId: 槽.id, switchedAt: Date.now() },
     },
-    { 仓库: 'kv', 类型: '写入', 键: 框架库键.待清除登录令牌, 值: true },
   ])
 }

@@ -44,6 +44,8 @@ type 注册状态 = { 有激活: boolean; 有等待: boolean; 有安装中: bool
 type 兼容事实 = {
   外壳缓存们: string[]
   版本缓存们: string[]
+  // 版本登记里的 cacheName (旧启动器留下的登记没有, 为 null)
+  登记缓存们: string[]
   指针版本: string | undefined
   指针槽: string | undefined
   槽们: string[]
@@ -84,6 +86,7 @@ async function 读取兼容事实(引擎: Parameters<typeof 在页面求值>[0])
   return {
     外壳缓存们: 库.缓存名们.filter((名): boolean => 名.startsWith(`${项目标识}-shell-`)).sort(),
     版本缓存们: 库.缓存名们.filter((名): boolean => 名.startsWith(`${项目标识}-app-`)).sort(),
+    登记缓存们: 库.登记缓存们.map((项): string => `${项.version}=${项.cacheName}`).sort(),
     指针版本: 库.指针?.version,
     指针槽: 库.指针?.slotId,
     槽们: 库.槽们.map((槽): string => `${槽.version}/${槽.reason}`).sort(),
@@ -301,6 +304,15 @@ function 兼容步骤们(提交: string): Array<ReturnType<typeof 离线行为<�
             槽们: 旧版.槽们,
             版本们: 旧版.版本们,
             版本缓存们: 旧版.版本缓存们,
+          },
+        )
+        核对(
+          提交附件,
+          '启动器协议升级: 旧登记原来没有 cacheName, 新启动器激活后补上了按旧规则推导的缓存名 (指向旧启动器留下的缓存)',
+          { 升级前: 旧版.登记缓存们, 升级后: 重开后.登记缓存们 },
+          {
+            升级前: 旧版.版本们.map((版本): string => `${版本}=null`),
+            升级后: 旧版.版本们.map((版本): string => `${版本}=${项目标识}-app-${版本}`),
           },
         )
         核对(提交附件, '用旧版里设置的密码登录成功 (进入了首页)', true, true)

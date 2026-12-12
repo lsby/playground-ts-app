@@ -9,6 +9,7 @@ import {
   在页面求值,
   基础初始化脚本源码,
   尝试读取框架库,
+  筛选版本缓存,
   解析地址中的版本,
   读取框架库,
   type 框架库快照,
@@ -28,7 +29,10 @@ export type 现场摘要 = {
   版本们: string[]
   日志阶段: string | null
   日志已有暂存槽: boolean
-  有令牌标记: boolean
+  // 版本登记里承认的缓存名 (原样, 不做归一化), 用来核对崩溃前后登记指向的缓存没变
+  登记缓存名们: string[]
+  // 版本登记里承认的缓存实际不存在的 (登记指向缓存缺失)
+  登记缓存缺失: string[]
   槽们: string[]
   // 数据库文件 (IndexedDB 库 slot-*.db) 里没有任何槽记录引用的
   孤立槽库数: number
@@ -40,22 +44,27 @@ export function 摘要现场(现场值: 现场): 现场摘要 {
   let { 库 } = 现场值
   let 已引用 = new Set(库.槽们.map((槽): string => (槽.fileName.endsWith('.db') ? 槽.fileName : `${槽.fileName}.db`)))
   let 日志 = 库.升级日志
-  let 已登记版本 = new Set(库.版本们)
+  let 已登记缓存 = new Set(库.登记缓存们.map((项): string | null => 项.cacheName))
   return {
     指针版本: 库.指针?.version ?? null,
     指针槽原因: 库.槽们.find((槽): boolean => 槽.id === 库.指针?.slotId)?.reason ?? null,
     版本们: [...库.版本们].sort(),
     日志阶段: 日志?.stage ?? null,
     日志已有暂存槽: 日志 !== null && 日志['stagingSlot'] !== null && 日志['stagingSlot'] !== undefined,
-    有令牌标记: 库.待清除登录令牌,
+    登记缓存名们: 库.登记缓存们.map((项): string => `${项.version}=${项.cacheName}`).sort(),
+    登记缓存缺失: 库.登记缓存们
+      .filter((项): boolean => 项.cacheName === null || 库.缓存名们.includes(项.cacheName) === false)
+      .map((项): string => 项.version)
+      .sort(),
     槽们: 库.槽们.map((槽): string => `${槽.version}/${槽.reason}`).sort(),
     孤立槽库数: 现场值.槽库们.filter((名): boolean => 已引用.has(名) === false).length,
+    // 版本缓存 (<项目标识>-app-<版本>-<生成id>) 里没有版本登记引用的, 加上安装包临时缓存; 生成 id 归一化成 *, 便于写预期
     未登记缓存: 库.缓存名们
       .filter((名): boolean => {
         if (名.startsWith(`${项目标识}-pkgtmp-`)) return true
-        let 版本 = new RegExp(`^${项目标识}-app-(\\d+\\.\\d+\\.\\d+)$`, 'u').exec(名)?.[1]
-        return 版本 !== undefined && 已登记版本.has(版本) === false
+        return 筛选版本缓存([名]).length === 1 && 已登记缓存.has(名) === false
       })
+      .map((名): string => 名.replace(/-[0-9a-f]{32}$/u, '-*'))
       .sort(),
   }
 }
