@@ -226,7 +226,9 @@ async function 覆盖版本缓存(临时缓存名: string, 目标缓存名: stri
 }
 
 export type 安装包安装结果 =
-  { 结果: '成功'; 说明: string } | { 结果: '被占用'; 说明: string } | { 结果: '失败'; 说明: string }
+  | { 结果: '成功'; 说明: string }
+  | { 结果: '被占用'; 说明: string }
+  | { 结果: '失败'; 说明: string }
 
 /** 清理上次中断留下的临时缓存. 调用方应持有版本操作锁 */
 async function 清理临时缓存(): Promise<void> {

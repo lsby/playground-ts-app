@@ -35,12 +35,14 @@ export async function 列出版本与槽(存储: 离线存储): Promise<版本�
       是当前: 指针?.slotId === 槽.id,
       版本已登记: 已登记版本.has(槽.version),
     })
-  let 版本条目列表 = 登记列表.map((登记): 版本条目 => ({
-    登记,
-    大小: 清单总大小(登记.manifest),
-    是当前: 指针?.version === 登记.version,
-    绑定槽id: 槽列表.filter((槽) => 槽.version === 登记.version).map((槽) => 槽.id),
-  }))
+  let 版本条目列表 = 登记列表.map(
+    (登记): 版本条目 => ({
+      登记,
+      大小: 清单总大小(登记.manifest),
+      是当前: 指针?.version === 登记.version,
+      绑定槽id: 槽列表.filter((槽) => 槽.version === 登记.version).map((槽) => 槽.id),
+    }),
+  )
   return { 当前指针: 指针, 版本: 版本条目列表, 槽: 槽条目列表 }
 }
 

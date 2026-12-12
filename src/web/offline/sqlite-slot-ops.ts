@@ -77,6 +77,12 @@ export async function 导出数据库文件(文件名: string): Promise<Uint8Arr
   }
 }
 
+function 字节内容相同(甲: Uint8Array, 乙: Uint8Array): boolean {
+  if (甲.byteLength !== 乙.byteLength) return false
+  for (let 序号 = 0; 序号 < 甲.byteLength; 序号++) if (甲[序号] !== 乙[序号]) return false
+  return true
+}
+
 /** 把整库字节作为已有数据库导入新文件 (目标文件必须不存在或为空) */
 export async function 导入数据库文件(目标文件名: string, 字节: Uint8Array<ArrayBuffer>): Promise<void> {
   let 步骤 = '导入到新数据库'
@@ -84,6 +90,14 @@ export async function 导入数据库文件(目标文件名: string, 字节: Uin
     let 目标 = await 打开数据库核心(目标文件名, withExistDB(创建页对齐流(字节)))
     步骤 = '关闭新数据库'
     await close(目标)
+    // 页对齐流依赖 @subframe7536/sqlite-wasm 的内部读取方式 (package.json 中钉死版本). 为防依赖行为变化导致静默写坏,
+    // 导入后重新导出并与原字节逐字节比对, 不一致即失败
+    步骤 = '核对新数据库'
+    let 回读 = await 导出数据库文件(目标文件名)
+    if (字节内容相同(回读, 字节) === false)
+      throw new Error(
+        `导入后的数据库与原数据不一致 (原 ${String(字节.byteLength)} 字节, 回读 ${String(回读.byteLength)} 字节)`,
+      )
   } catch (错误) {
     if (是空间不足(错误) === true) throw 错误
     throw new Error(`${步骤}失败: ${错误 instanceof Error ? 错误.message : String(错误)}`, { cause: 错误 })

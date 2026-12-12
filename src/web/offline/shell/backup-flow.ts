@@ -10,7 +10,9 @@ import { 外壳SQLite客户端, 外壳SQLite错误 } from './shell-sqlite-client
 // 导入只能得到一个新槽, 不覆盖任何现有数据
 
 export type 导出结果 =
-  { 结果: '成功'; 文件名: string; 内容: Blob } | { 结果: '被占用'; 说明: string } | { 结果: '失败'; 说明: string }
+  | { 结果: '成功'; 文件名: string; 内容: Blob }
+  | { 结果: '被占用'; 说明: string }
+  | { 结果: '失败'; 说明: string }
 
 export type 导入结果 =
   | { 结果: '成功'; 新槽id: string; 版本: string; 文件大小: number }

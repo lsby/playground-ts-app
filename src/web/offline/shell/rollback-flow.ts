@@ -10,7 +10,10 @@ import { 广播升级消息, 广播操作取消, 持有版本操作锁, 版本�
 // 不复制数据: 当前槽原样保留, 仍绑定当前版本, 以后可以再切回来
 
 export type 回退结果 =
-  { 结果: '成功' } | { 结果: '被占用'; 说明: string } | { 结果: '拒绝'; 说明: string } | { 结果: '失败'; 说明: string }
+  | { 结果: '成功' }
+  | { 结果: '被占用'; 说明: string }
+  | { 结果: '拒绝'; 说明: string }
+  | { 结果: '失败'; 说明: string }
 
 function 取说明(错误: unknown): string {
   return 错误 instanceof Error ? 错误.message : String(错误)

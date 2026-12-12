@@ -216,11 +216,9 @@ export function 解析安装包(字节: Uint8Array): 安装包解析结果 {
   校验头(头, 字节.length - 数据区起点)
   return {
     头,
-    文件: 头.files.map((文件): 安装包文件区间 => ({
-      path: 文件.path,
-      offset: 数据区起点 + 文件.offset,
-      size: 文件.size,
-    })),
+    文件: 头.files.map(
+      (文件): 安装包文件区间 => ({ path: 文件.path, offset: 数据区起点 + 文件.offset, size: 文件.size }),
+    ),
   }
 }
 

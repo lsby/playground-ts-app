@@ -102,10 +102,9 @@ async function 处理请求消息(数据: unknown): Promise<启动器响应> {
 }
 
 self.addEventListener('message', (事件) => {
-  let 任务 = 处理请求消息(事件.data).catch((错误: unknown): 启动器响应 => ({
-    kind: '失败',
-    error: 错误 instanceof Error ? 错误.message : String(错误),
-  }))
+  let 任务 = 处理请求消息(事件.data).catch(
+    (错误: unknown): 启动器响应 => ({ kind: '失败', error: 错误 instanceof Error ? 错误.message : String(错误) }),
+  )
   let 端口 = 事件.ports[0]
   // 带端口的请求必须回复; 不带端口的 (如健康脚本) 只需要执行
   事件.waitUntil(
