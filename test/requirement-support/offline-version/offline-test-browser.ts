@@ -1,11 +1,11 @@
 import { chromium, expect, type BrowserContext, type CDPSession, type Locator, type Page } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { 独占无头浏览器 } from '../../../src/test-tools/browser-resource-lock'
 import { 登记清理 } from './offline-test-flow'
 import type { 离线测试引擎 } from './offline-test-page'
+import { 列出浏览器进程, 异步列出浏览器进程, 杀进程们 } from './offline-test-process'
 
 // 用持久化的浏览器配置目录启动 Playwright 的 Chromium, 用于真实崩溃和重启:
 // - 框架引擎每个会话都是全新上下文, 关闭后数据就没了; 这里数据放在用户数据目录里, 同一个目录可以反复启动.
@@ -27,44 +27,6 @@ export function 创建临时目录(前缀: string): string {
 export async function 复制目录(源: string, 目标: string): Promise<void> {
   await fs.promises.rm(目标, { recursive: true, force: true })
   await fs.promises.cp(源, 目标, { recursive: true })
-}
-
-type 进程信息 = { pid: number; ppid: number; 内存KB: number; 命令: string }
-
-/** 列出浏览器主进程 (命令行里带有这个用户数据目录) 和它的全部子孙进程 (渲染, GPU, 工具进程等) */
-function 列出浏览器进程(用户数据目录: string): 进程信息[] {
-  let 输出 = execFileSync('ps', ['-axo', 'pid=,ppid=,rss=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
-  let 标记 = `--user-data-dir=${用户数据目录}`
-  let 全部: 进程信息[] = []
-  for (let 行 of 输出.split('\n')) {
-    let 匹配 = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/u.exec(行)
-    if (匹配 === null || 匹配[4] === undefined) continue
-    全部.push({ pid: Number(匹配[1]), ppid: Number(匹配[2]), 内存KB: Number(匹配[3]), 命令: 匹配[4] })
-  }
-  let 结果 = 全部.filter((进程): boolean => 进程.命令.includes(标记))
-  let 已收集 = new Set(结果.map((进程): number => 进程.pid))
-  // 子孙进程: 反复把 "父进程已在集合里" 的进程加入
-  for (let 变化 = true; 变化; ) {
-    变化 = false
-    for (let 进程 of 全部) {
-      if (已收集.has(进程.pid) === false && 已收集.has(进程.ppid) === true) {
-        已收集.add(进程.pid)
-        结果.push(进程)
-        变化 = true
-      }
-    }
-  }
-  return 结果
-}
-
-function 杀进程们(进程们: 进程信息[]): void {
-  for (let 进程 of 进程们) {
-    try {
-      process.kill(进程.pid, 'SIGKILL')
-    } catch {
-      // 已经退出
-    }
-  }
 }
 
 export type 内存采样结果 = { 峰值MB: number; 采样次数: number }
@@ -200,10 +162,7 @@ export class 持久浏览器 {
   public async 崩溃(): Promise<{ 被杀进程数: number }> {
     let 进程们 = 列出浏览器进程(this.用户数据目录)
     if (进程们.length === 0) throw new Error('找不到要杀掉的浏览器进程')
-    // 先杀不带 --type 的主进程, 再杀其余 (子进程在主进程死后通常会自行退出, 这里不留任何残余)
-    杀进程们(
-      [...进程们].sort((甲, 乙): number => Number(甲.命令.includes(' --type=')) - Number(乙.命令.includes(' --type='))),
-    )
+    杀进程们(进程们)
     await this.收尾(进程们.length)
     return { 被杀进程数: 进程们.length }
   }
@@ -242,6 +201,7 @@ export class 持久浏览器 {
       杀进程们(列出浏览器进程(this.用户数据目录))
       await new Promise<void>((完成): void => void setTimeout(完成, 100))
     }
+    if (列出浏览器进程(this.用户数据目录).length > 0) throw new Error('浏览器进程未在关闭期限内退出')
     this.已崩溃或关闭 = true
     this.释放锁?.()
     this.释放锁 = undefined
@@ -266,17 +226,34 @@ export class 持久浏览器 {
   }
 
   /** 每隔一小段时间累加全部浏览器进程的常驻内存, 记录峰值 */
-  public 开始内存采样(间隔毫秒: number = 200): { 停止: () => 内存采样结果 } {
+  public 开始内存采样(间隔毫秒: number = 200): { 停止: () => Promise<内存采样结果> } {
     let 峰值KB = 0
     let 次数 = 0
-    let 定时器 = setInterval((): void => {
-      let 合计 = 列出浏览器进程(this.用户数据目录).reduce((和, 进程): number => 和 + 进程.内存KB, 0)
-      次数 += 1
-      if (合计 > 峰值KB) 峰值KB = 合计
-    }, 间隔毫秒)
+    let 已停止 = false
+    let 采样错误: { 错误: unknown } | undefined
+    let 定时器: ReturnType<typeof setTimeout> | undefined
+    let 进行中: Promise<void> = Promise.resolve()
+    let 采集 = async (): Promise<void> => {
+      try {
+        let 进程们 = await 异步列出浏览器进程(this.用户数据目录)
+        let 合计 = 进程们.reduce((和, 进程): number => 和 + 进程.内存KB, 0)
+        次数 += 1
+        if (合计 > 峰值KB) 峰值KB = 合计
+      } catch (错误) {
+        采样错误 = { 错误 }
+      }
+      if (已停止 === false && 采样错误 === undefined) 定时器 = setTimeout(开始, 间隔毫秒)
+    }
+    let 开始 = (): void => {
+      进行中 = 采集()
+    }
+    定时器 = setTimeout(开始, 间隔毫秒)
     return {
-      停止: (): 内存采样结果 => {
-        clearInterval(定时器)
+      停止: async (): Promise<内存采样结果> => {
+        已停止 = true
+        clearTimeout(定时器)
+        await 进行中
+        if (采样错误 !== undefined) throw new Error('浏览器内存采样失败', { cause: 采样错误.错误 })
         return { 峰值MB: Math.round(峰值KB / 1024), 采样次数: 次数 }
       },
     }

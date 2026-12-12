@@ -142,14 +142,22 @@ export class 性能记录器 {
     let 开始 = Date.now()
     let 结果: T
     let 采样结果: 内存采样结果
+    let 结束: number
     try {
       结果 = await 执行()
-    } finally {
-      采样结果 = 采样.停止()
+      结束 = Date.now()
+    } catch (错误) {
+      try {
+        await 采样.停止()
+      } catch (采样错误) {
+        throw new AggregateError([错误, 采样错误], '操作和内存采样均失败')
+      }
+      throw 错误
     }
+    采样结果 = await 采样.停止()
     this.记录们.push({
       操作,
-      耗时秒: Math.round((Date.now() - 开始) / 100) / 10,
+      耗时秒: Math.round((结束 - 开始) / 100) / 10,
       内存峰值MB: 采样结果.峰值MB,
       基线内存MB: 0,
       说明: 说明(),

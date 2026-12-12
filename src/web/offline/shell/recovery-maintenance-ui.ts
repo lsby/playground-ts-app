@@ -25,9 +25,8 @@ function 读取文本(文件: File): Promise<string> {
 }
 
 function 创建代码预览(代码: string): HTMLElement {
-  let 展示 = 代码.length > 3000 ? `${代码.slice(0, 3000)}\n...(已截断, 共 ${代码.length} 个字符)` : 代码
   return 创建元素('pre', {
-    textContent: 展示,
+    textContent: 代码,
     style: {
       maxHeight: '240px',
       overflow: 'auto',

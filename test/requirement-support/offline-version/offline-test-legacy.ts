@@ -106,7 +106,11 @@ export async function 构建旧版站点们(提交: string, 版本们: string[])
     execFileSync('git', ['archive', '--format=tar', '-o', 归档, 短提交], { cwd: 网站项目根目录 })
     execFileSync('tar', ['-xf', 归档, '-C', 源码目录])
     fs.rmSync(归档)
-    fs.symlinkSync(path.join(网站项目根目录, 'node_modules'), path.join(源码目录, 'node_modules'), 'dir')
+    fs.symlinkSync(
+      path.join(网站项目根目录, 'node_modules'),
+      path.join(源码目录, 'node_modules'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    )
     let 输出根 = path.join(测试构建根目录, `legacy-${短提交}`)
     fs.rmSync(输出根, { recursive: true, force: true })
     fs.mkdirSync(输出根, { recursive: true })
@@ -119,13 +123,13 @@ export async function 构建旧版站点们(提交: string, 版本们: string[])
     )
     let 驱动 = path.join(源码目录, '_legacy-build-driver.ts')
     fs.writeFileSync(驱动, 旧版构建驱动脚本, 'utf8')
-    await 运行子进程(path.join(网站项目根目录, 'node_modules/.bin/tsx'), [驱动, 配置文件], {
+    await 运行子进程(process.execPath, ['--import', 'tsx', 驱动, 配置文件], {
       cwd: 源码目录,
       描述: `用提交 ${短提交} 构建旧版站点`,
     })
     let 站点: Record<string, string> = {}
     for (let 版本 of 版本们) 站点[版本] = path.join(输出根, `site-${版本}`)
-    return { 提交: 短提交, 站点, 输出根 }
+    return { 提交, 站点, 输出根 }
   } finally {
     // 源码目录用完立刻删除 (构建输出在 test-outputs 下, 不在临时目录里)
     fs.rmSync(临时根, { recursive: true, force: true })
