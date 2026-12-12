@@ -4,6 +4,7 @@ import { 格式化文件大小 } from '../../global/tools/format-file-size'
 import { 记录维护操作 } from '../offline-maintenance-log'
 import { 升级意图存储键, 升级页文件名 } from '../offline-protocol'
 import { 离线存储 } from '../offline-store'
+import { 失败结果转错误 } from '../offline-version-op'
 import { 生成诊断包, 诊断包文件名 } from './diagnostics-flow'
 import { 安装包操作名, 安装包预检结果, 安装安装包, 预检安装包 } from './package-flow'
 import { 应用补丁, 补丁操作名, 预检补丁 } from './patch-flow'
@@ -98,7 +99,7 @@ function 创建补丁分区(接口: 恢复页接口): HTMLElement {
       接口.显示消息(补丁说明文字(预检.载荷, 预检.已应用过), false, [
         创建代码预览(预检.载荷.code),
         创建元素('div', {
-          style: { display: 'flex', gap: 'var(--间距-2)', marginTop: 'var(--间距-2)' },
+          style: { display: 'flex', gap: 'var(--间距-2)', marginTop: 'var(--间距-2)', flexWrap: 'wrap' },
           children: [
             创建危险按钮('确认应用补丁', () => 执行补丁(预检.载荷)),
             创建次要按钮('取消', () => 接口.显示消息('已取消, 没有应用补丁', false)),
@@ -120,7 +121,7 @@ function 创建补丁分区(接口: 恢复页接口): HTMLElement {
         case '被占用':
         case '拒绝':
         case '失败':
-          throw new Error(结果.说明)
+          throw 失败结果转错误(结果)
       }
     })
   }
@@ -157,7 +158,7 @@ function 创建安装包分区(接口: 恢复页接口): HTMLElement {
       let 预检 = await 预检安装包(await 文件.arrayBuffer(), 接口.作用域, 接口.存储)
       接口.显示消息(安装包说明文字(预检), false, [
         创建元素('div', {
-          style: { display: 'flex', gap: 'var(--间距-2)', marginTop: 'var(--间距-2)' },
+          style: { display: 'flex', gap: 'var(--间距-2)', marginTop: 'var(--间距-2)', flexWrap: 'wrap' },
           children: [
             创建按钮(预检.是修复 ? '确认修复' : '确认安装', () => 执行安装(预检)),
             创建次要按钮('取消', () => 接口.显示消息('已取消, 没有安装', false)),
@@ -183,7 +184,7 @@ function 创建安装包分区(接口: 恢复页接口): HTMLElement {
         }
         case '被占用':
         case '失败':
-          throw new Error(结果.说明)
+          throw 失败结果转错误(结果)
       }
     })
   }

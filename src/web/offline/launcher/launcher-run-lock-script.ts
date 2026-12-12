@@ -1,6 +1,6 @@
 import { 项目标识 } from '../../../app/meta-info'
 import { 框架库名称, 框架库表名, 框架库键 } from '../../../model/offline-version/offline-version'
-import { 升级频道名, 校验查询参数名, 运行锁名, 运行锁控制句柄名 } from '../offline-protocol'
+import { 升级频道名, 校验查询参数名, 运行锁名, 运行锁控制句柄名, 页面探测消息类型 } from '../offline-protocol'
 
 // 运行锁引导脚本: 注入到业务版本 HTML 的最前面, 先于任何业务脚本执行. 不依赖业务代码, 原生 JS.
 // 它以 shared 模式取得运行锁, 并把控制句柄 (ready / takeOver) 挂在 window 上; 离线管理器初始化时调用 takeOver 接管.
@@ -140,6 +140,14 @@ let 运行锁脚本模板 = `(function () {
     }
   };
 
+  // 启动器探测页面是否存活 (独占超时后用来找出被冻结的页面): 收到探测就在附带的端口上回复. 被浏览器冻结或卡死的页面不会回复
+  if (navigator.serviceWorker) {
+    navigator.serviceWorker.addEventListener('message', function (event) {
+      var data = event.data;
+      if (data && data.type === __PROBE_TYPE__ && event.ports && event.ports[0]) event.ports[0].postMessage('ok');
+    });
+  }
+
   window[handleName] = {
     ready: ready,
     takeOver: function () {
@@ -175,4 +183,5 @@ export function 生成运行锁脚本(): string {
     .replace('__POINTER_KEY__', () => JSON.stringify(框架库键.当前指针))
     .replace('__VERIFY_PARAM__', () => JSON.stringify(校验查询参数名))
     .replace('__HANDLE_NAME__', () => JSON.stringify(运行锁控制句柄名))
+    .replace('__PROBE_TYPE__', () => JSON.stringify(页面探测消息类型))
 }

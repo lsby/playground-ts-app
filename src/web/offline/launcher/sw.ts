@@ -3,7 +3,7 @@
 // 启动器 (Service Worker). 只负责版本路由, 缓存与恢复, 不含业务代码
 
 import { 启动器协议版本, 外壳清单文件名, 外壳清单模式 } from '../../../model/offline-version/offline-version'
-import { 启动器响应, 启动器脚本文件名, 启动器请求模式 } from '../offline-protocol'
+import { 从路径解析版本, 启动器响应, 启动器脚本文件名, 启动器请求模式, 页面探测消息类型 } from '../offline-protocol'
 import { 串行执行, 存储, 当前外壳缓存名, 获得作用域, 获得启动器脚本相对路径, 记录日志 } from './launcher-context'
 import { 首次安装 } from './launcher-install'
 import { 升级旧版本登记, 恢复未完成的升级, 清理残留缓存, 记录启动器协议 } from './launcher-maintenance'
@@ -71,6 +71,34 @@ self.addEventListener('fetch', (事件) => {
   尝试接管请求(事件)
 })
 
+let 探测超时毫秒 = 1500
+
+function 探测窗口响应(窗口: WindowClient): Promise<boolean> {
+  return new Promise((resolve) => {
+    let 通道 = new MessageChannel()
+    let 定时器 = setTimeout(() => {
+      通道.port1.close()
+      resolve(false)
+    }, 探测超时毫秒)
+    通道.port1.onmessage = (): void => {
+      clearTimeout(定时器)
+      通道.port1.close()
+      resolve(true)
+    }
+    窗口.postMessage({ type: 页面探测消息类型 }, [通道.port2])
+  })
+}
+
+/** 业务页面 (地址在 v/<版本>/ 下, 注入了运行锁引导脚本) 里没有在时限内回复探测的那些: 被冻结的后台页面或脚本卡死的页面 */
+async function 列出无响应业务页面(): Promise<Array<{ url: string; visible: boolean }>> {
+  let 窗口们 = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+  let 业务窗口们 = 窗口们.filter((窗口) => 从路径解析版本(new URL(窗口.url).pathname) !== undefined)
+  let 结果 = await Promise.all(业务窗口们.map(async (窗口) => ({ 窗口, 有响应: await 探测窗口响应(窗口) })))
+  return 结果
+    .filter((项) => 项.有响应 === false)
+    .map((项) => ({ url: 项.窗口.url, visible: 项.窗口.visibilityState === 'visible' }))
+}
+
 async function 处理请求消息(数据: unknown): Promise<启动器响应> {
   let 请求 = 启动器请求模式.parse(数据)
   // 保证恢复和旧登记升级排在后面任何下载任务之前
@@ -100,6 +128,8 @@ async function 处理请求消息(数据: unknown): Promise<启动器响应> {
       // 恢复只在能立即拿到升级锁 (没有活着的升级页) 时才动手, 不会误伤进行中的升级
       void 串行执行(恢复未完成的升级)
       return { kind: '已处理' }
+    case '列出无响应页面':
+      return { kind: '无响应页面', pages: await 列出无响应业务页面() }
     case '记录运行日志':
       await 记录日志(请求.level, 请求.message, 请求.source)
       return { kind: '已处理' }

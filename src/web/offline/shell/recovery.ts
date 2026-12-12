@@ -18,7 +18,7 @@ import {
 import { 回退意图存储键, 回退意图模式 } from '../offline-protocol'
 import { 启动运行日志收集 } from '../offline-runtime-log'
 import { 离线存储 } from '../offline-store'
-import { 持有版本操作锁, 版本操作被占用提示 } from '../offline-version-op'
+import { 失败结果转错误, 持有版本操作锁, 是被其他页面挡住, 版本操作被占用提示 } from '../offline-version-op'
 import { 导入备份, 导出备份 } from './backup-flow'
 import { 显示维护台警告 } from './maintenance-console'
 import { 创建维护分区 } from './recovery-maintenance-ui'
@@ -70,7 +70,12 @@ async function 运行操作(名称: string, 任务: () => Promise<string | undef
     let 成功消息 = await 任务()
     if (成功消息 !== undefined) 显示消息(成功消息, false)
   } catch (错误) {
-    显示消息(`${名称}失败: ${取说明(错误)}`, true)
+    // 被其他标签页挡住的操作不需要重新选文件或重新确认: 用同一个任务再执行一次即可
+    显示消息(
+      `${名称}失败: ${取说明(错误)}`,
+      true,
+      是被其他页面挡住(错误) ? [创建按钮('重试', () => void 运行操作(名称, 任务))] : [],
+    )
   } finally {
     忙碌 = false
     内容区.style.pointerEvents = ''
@@ -121,7 +126,7 @@ async function 执行回退(槽id: string): Promise<string | undefined> {
     case '被占用':
     case '拒绝':
     case '失败':
-      throw new Error(结果.说明)
+      throw 失败结果转错误(结果)
   }
 }
 
@@ -175,7 +180,7 @@ function 导出槽(槽: 槽条目): void {
       }
       case '被占用':
       case '失败':
-        throw new Error(结果.说明)
+        throw 失败结果转错误(结果)
     }
   })
 }
@@ -197,7 +202,7 @@ function 选择备份文件(文件: File): void {
       case '被占用':
       case '拒绝':
       case '失败':
-        throw new Error(结果.说明)
+        throw 失败结果转错误(结果)
     }
   })
 }
@@ -234,7 +239,7 @@ function 创建版本表(列表: 版本与槽列表): HTMLElement {
         格式化时间(条目.登记.installedAt),
         String(条目.绑定槽id.length),
         条目.登记.manifest.latestMigration,
-        创建元素('div', { children: 操作, style: { display: 'flex', gap: 'var(--间距-2)', flexWrap: 'wrap' } }),
+        创建元素('div', { children: 操作, style: { display: 'flex', gap: 'var(--间距-2)' } }),
       ]
     }),
   )
@@ -255,7 +260,7 @@ function 创建槽表(列表: 版本与槽列表): HTMLElement {
         条目.槽.reason,
         格式化文件大小(条目.大小),
         格式化时间(条目.槽.createdAt),
-        创建元素('div', { children: 操作, style: { display: 'flex', gap: 'var(--间距-2)', flexWrap: 'wrap' } }),
+        创建元素('div', { children: 操作, style: { display: 'flex', gap: 'var(--间距-2)' } }),
       ]
     }),
   )

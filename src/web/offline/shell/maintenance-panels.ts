@@ -147,7 +147,7 @@ export async function 创建SQL面板(上下文: 维护上下文): Promise<HTMLE
         style: { display: 'block', margin: 'var(--间距-2) 0' },
       }),
       创建元素('div', {
-        style: { display: 'flex', gap: 'var(--间距-2)' },
+        style: { display: 'flex', gap: 'var(--间距-2)', flexWrap: 'wrap' },
         children: [
           创建按钮('只读执行', () => void 执行(true)),
           创建危险按钮('写入执行 (先自动快照)', () => void 执行(false)),
@@ -312,7 +312,7 @@ export async function 创建记录面板(上下文: 维护上下文): Promise<HT
       创建元素('div', { children: ['记录: ', 选择], style: { marginBottom: 'var(--间距-2)' } }),
       输入,
       创建元素('div', {
-        style: { display: 'flex', gap: 'var(--间距-2)', marginTop: 'var(--间距-2)' },
+        style: { display: 'flex', gap: 'var(--间距-2)', marginTop: 'var(--间距-2)', flexWrap: 'wrap' },
         children: [创建危险按钮('保存修改', 保存), 创建次要按钮('删除这条记录', 删除)],
       }),
       结果区,

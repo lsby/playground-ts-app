@@ -10,8 +10,10 @@ import { 创建按钮, 创建段落, 创建页面容器 } from './shell-ui'
 let 容器 = 创建页面容器('正在准备离线应用')
 let 状态文字 = 创建段落('正在注册启动器...')
 let 进度条 = 创建元素('progress', { max: 1, value: 0, style: { width: '100%', display: 'none' } })
+let 前台提示 = 创建段落('安装期间请保持此页面在前台, 切到其他标签页或 App 可能会暂停安装.', true)
+前台提示.style.display = 'none'
 let 操作区 = 创建元素('div', { style: { marginTop: 'var(--间距-4)' } })
-容器.append(状态文字, 进度条, 操作区)
+容器.append(状态文字, 进度条, 前台提示, 操作区)
 
 function 显示进度(进度: 安装进度): void {
   switch (进度.type) {
@@ -37,6 +39,7 @@ function 显示进度(进度: 安装进度): void {
     }
     case '完成':
       状态文字.textContent = `安装完成: ${进度.version}`
+      前台提示.style.display = 'none'
       break
     case '失败':
       break
@@ -45,12 +48,14 @@ function 显示进度(进度: 安装进度): void {
 
 function 显示失败(原因: string, 重试: () => void): void {
   进度条.style.display = 'none'
+  前台提示.style.display = 'none'
   状态文字.textContent = `安装失败: ${原因}`
   状态文字.style.color = 'var(--错误前景)'
   操作区.replaceChildren(创建按钮('重试', 重试))
 }
 
 async function 申请持久存储并跳转(目标: string): Promise<void> {
+  前台提示.style.display = 'none'
   let 已授予 = await navigator.storage.persist()
   if (已授予 === true) {
     location.replace(目标)
@@ -64,6 +69,7 @@ async function 安装(启动器: ServiceWorker, 目标: string): Promise<void> {
   操作区.replaceChildren()
   状态文字.style.color = 'var(--文字颜色)'
   状态文字.textContent = '正在连接启动器...'
+  前台提示.style.display = ''
   try {
     let 响应 = await 请求启动器(启动器, { type: '首次安装' }, undefined)
     switch (响应.kind) {
@@ -75,6 +81,7 @@ async function 安装(启动器: ServiceWorker, 目标: string): Promise<void> {
         return
       case '状态':
       case '升级下载完成':
+      case '无响应页面':
       case '已处理':
         显示失败('启动器返回了意外的响应', () => void 安装(启动器, 目标))
         return

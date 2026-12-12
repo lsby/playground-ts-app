@@ -14,6 +14,7 @@ import {
   持有版本操作锁,
   版本操作被占用提示,
   独占运行锁并执行,
+  独占运行锁超时错误,
 } from '../offline-version-op'
 import { 运行JS脚本 } from './js-runner'
 import { 外壳SQLite客户端 } from './shell-sqlite-client'
@@ -65,7 +66,7 @@ export type 补丁应用结果 =
   | { 结果: '成功'; 说明: string }
   | { 结果: '被占用'; 说明: string }
   | { 结果: '拒绝'; 说明: string }
-  | { 结果: '失败'; 说明: string }
+  | { 结果: '失败'; 说明: string; 被其他页面挡住?: true }
 
 async function 在新槽上执行(
   载荷: 补丁载荷,
@@ -153,7 +154,11 @@ export async function 应用补丁(载荷: 补丁载荷, 报告: (文字: string
       } catch (错误) {
         广播操作取消(频道, 操作id, undefined, 取说明(错误))
         await 记录维护操作(存储, 补丁操作名, `${摘要}. 失败, 当前指针未改动: ${取说明(错误)}`, false)
-        return { 结果: '失败', 说明: 取说明(错误) }
+        return {
+          结果: '失败',
+          说明: 取说明(错误),
+          ...(错误 instanceof 独占运行锁超时错误 ? { 被其他页面挡住: true as const } : {}),
+        }
       }
     })
     if (锁结果.被占用 === true) return { 结果: '被占用', 说明: 版本操作被占用提示 }

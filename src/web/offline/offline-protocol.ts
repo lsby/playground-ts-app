@@ -14,6 +14,8 @@ export let 启动器请求模式 = z.discriminatedUnion('type', [
   z.object({ type: z.literal('查询状态') }).strict(),
   z.object({ type: z.literal('首次安装') }).strict(),
   z.object({ type: z.literal('报告启动成功') }).strict(),
+  // 独占运行锁超时后, 请启动器列出没有响应的业务页面 (向每个业务窗口发探测消息, 没有及时回复的就是被冻结或卡住的), 用来告诉用户还有哪些页面没有退出
+  z.object({ type: z.literal('列出无响应页面') }).strict(),
   // 下载并校验升级日志中的目标版本, 登记版本并把阶段推进到已下载. 日志由升级页事先写入
   z.object({ type: z.literal('升级下载'), journalId: z.string().min(1) }).strict(),
   z.object({
@@ -37,6 +39,12 @@ export let 启动器响应模式 = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('安装完成'), version: 版本号模式 }).strict(),
   z.object({ kind: z.literal('升级下载完成'), downloadedNew: z.boolean() }).strict(),
   z.object({ kind: z.literal('已处理') }).strict(),
+  z
+    .object({
+      kind: z.literal('无响应页面'),
+      pages: z.array(z.object({ url: z.string(), visible: z.boolean() }).strict()),
+    })
+    .strict(),
   z.object({ kind: z.literal('失败'), error: z.string() }).strict(),
 ])
 export type 启动器响应 = z.infer<typeof 启动器响应模式>
@@ -58,6 +66,9 @@ export let 安装进度模式 = z.discriminatedUnion('type', [
   z.object({ type: z.literal('失败'), message: z.string() }).strict(),
 ])
 export type 安装进度 = z.infer<typeof 安装进度模式>
+
+// 启动器探测业务页面是否存活: 启动器向窗口发这条消息并附一个端口, 页面 (运行锁引导脚本) 立即在端口上回复. 被浏览器冻结或脚本卡死的页面不会回复
+export let 页面探测消息类型 = '探测存活'
 
 // 业务页面在启动成功后派发的窗口事件, 启动器注入的健康脚本监听它
 export let 启动成功事件名 = 'offline-app-started'
