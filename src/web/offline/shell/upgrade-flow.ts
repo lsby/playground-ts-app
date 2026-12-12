@@ -115,9 +115,10 @@ async function 推进阶段上下文已下载(上下文: 流程上下文, 日志
   通知阶段(上下文, 日志)
 }
 
-/** 等待校验页完成: 日志阶段到已迁移, 且新版本页面报告启动成功. 每次阶段推进都重新计时 */
+/** 等待校验页完成: 日志阶段到已迁移, 且新版本页面报告启动成功. 每次阶段推进, 或校验心跳更新 (大数据库的复制和迁移期间) 都重新计时 */
 async function 等待校验完成(上下文: 流程上下文, 日志id: string, 启动成功: () => boolean): Promise<void> {
   let 上次阶段: 升级阶段 | undefined
+  let 上次心跳: number | undefined
   let 截止 = Date.now() + 校验阶段超时毫秒
   for (;;) {
     let 日志 = await 上下文.存储.读升级日志()
@@ -127,6 +128,10 @@ async function 等待校验完成(上下文: 流程上下文, 日志id: string, 
       上次阶段 = 日志.stage
       截止 = Date.now() + 校验阶段超时毫秒
       通知阶段(上下文, 日志)
+    }
+    if (日志.progressAt !== 上次心跳) {
+      上次心跳 = 日志.progressAt
+      截止 = Date.now() + 校验阶段超时毫秒
     }
     if (日志.stage === '已迁移' && 启动成功() === true) return
     if (Date.now() > 截止)

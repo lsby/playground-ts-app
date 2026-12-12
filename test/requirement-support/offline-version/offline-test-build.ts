@@ -17,6 +17,7 @@ import { 命令, 执行任务 } from '../../../scripts/task/model/task-runner'
 import { 项目标识 } from '../../../src/app/meta-info'
 import type { 补丁载荷 } from '../../../src/model/offline-version/offline-maintenance'
 import { 版本清单模式, 版本目录, type 版本号, type 版本清单 } from '../../../src/model/offline-version/offline-version'
+import { 前置钩子脚本, 崩溃钩子服务 } from './offline-test-hook'
 
 // 需求测试专用的离线站点构建. 与正式入口 构建网站 的区别: 不跑 tidy:all 和任何生成步骤 (它们会改仓库文件),
 // 只执行 Parcel 打包这一个叶子任务, 再复用 build-offline.ts 的启动器定位, 组装, 签名与校验.
@@ -31,7 +32,8 @@ let 失败迁移SQL =
   'INSERT INTO "offline_test_guard" ("x") SELECT 1 FROM "user";\n' +
   'INSERT INTO "offline_test_guard" ("x") SELECT 1 FROM "user";\n'
 
-export type 业务变体 = '正常' | '迁移失败'
+// 崩溃钩子: 业务版本和外壳里所有读写数据库的 Worker 脚本开头都带着崩溃钩子 (见 offline-test-hook.ts), 只用于真实崩溃测试
+export type 业务变体 = '正常' | '迁移失败' | '崩溃钩子'
 
 let 主密钥: 签名密钥对 | undefined
 let 攻击者密钥: 签名密钥对 | undefined
@@ -116,6 +118,7 @@ export function 构建业务(版本: 版本号, 变体: 业务变体 = '正常')
       { OFFLINE_SIGNING_PUBLIC_KEYS: 获得主密钥().公钥 },
     )
     if (变体 === '迁移失败') 注入失败迁移(目录)
+    if (变体 === '崩溃钩子') await 注入崩溃钩子(目录, /^(pure-frontend-api-worker|local-sqlite-worker)\..+\.js$/u)
     return 目录
   })
 }
@@ -145,6 +148,29 @@ function 注入失败迁移(业务目录: string): void {
   )
 }
 
+/** 给目录里匹配的 Worker 脚本前置崩溃钩子. 只改这份构建输出; 随后组装站点时重新计算哈希并签名 */
+async function 注入崩溃钩子(目录: string, 文件匹配: RegExp): Promise<void> {
+  let 钩子脚本 = (await 崩溃钩子服务.获得()).钩子脚本()
+  let 命中 = fs.readdirSync(目录).filter((文件): boolean => 文件匹配.test(文件))
+  if (命中.length === 0) throw new Error(`没有找到要注入崩溃钩子的 Worker 脚本 (${目录})`)
+  for (let 文件 of 命中) {
+    let 路径 = path.join(目录, 文件)
+    fs.writeFileSync(路径, 前置钩子脚本(fs.readFileSync(路径, 'utf8'), 钩子脚本), 'utf8')
+  }
+}
+
+/** 带崩溃钩子的外壳: 复制已构建的外壳, 给外壳 SQLite Worker 前置钩子 */
+function 构建钩子外壳(): Promise<string> {
+  return 只构建一次('外壳-崩溃钩子', async (): Promise<string> => {
+    let 源 = await 构建外壳()
+    let 目录 = path.join(测试构建根目录, 'shell-hook')
+    fs.rmSync(目录, { recursive: true, force: true })
+    fs.cpSync(源, 目录, { recursive: true })
+    await 注入崩溃钩子(目录, /^shell-sqlite-worker\..+\.js$/u)
+    return 目录
+  })
+}
+
 export type 站点选项 = { 版本: 版本号; 变体?: 业务变体 }
 
 /** 把外壳和某个版本拼成一个完整站点目录并签名, 返回目录. 服务器上只放这一个版本 (与线上一致) */
@@ -155,7 +181,10 @@ export function 组装站点(选项: 站点选项): Promise<string> {
 
 async function 实际组装站点(选项: 站点选项): Promise<string> {
   let 变体 = 选项.变体 ?? '正常'
-  let [外壳目录, 业务目录] = await Promise.all([构建外壳(), 构建业务(选项.版本, 变体)])
+  let [外壳目录, 业务目录] = await Promise.all([
+    变体 === '崩溃钩子' ? 构建钩子外壳() : 构建外壳(),
+    构建业务(选项.版本, 变体),
+  ])
   let 站点目录 = path.join(测试构建根目录, `site-${选项.版本}-${变体}`)
   组装离线产物({
     业务目录,

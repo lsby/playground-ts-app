@@ -129,6 +129,9 @@ export let 升级日志模式 = z
     stagingSlot: 数据库槽模式.nullable(),
     // 新版本校验模式下由新版本代码写入, 供升级页读取
     failure: z.object({ kind: 升级失败类型模式, message: z.string() }).strict().nullable(),
+    // 校验模式下新版本代码 (复制数据库, 迁移, 完整性检查期间) 定期写入的心跳时间. 升级页每个阶段有超时, 大数据库的复制可能比超时更久,
+    // 只要心跳还在更新就说明校验仍在进行, 升级页据此延长等待. 旧记录没有这个字段
+    progressAt: z.number().int().optional(),
   })
   .strict()
 export type 升级日志 = z.infer<typeof 升级日志模式>

@@ -51,7 +51,7 @@ self.addEventListener('install', (事件) => {
 
 async function 启动时维护(): Promise<void> {
   await 记录启动器协议()
-  await 清理残留缓存()
+  await 清理残留缓存({ 清理其他外壳缓存: true })
   await 恢复未完成的升级()
 }
 

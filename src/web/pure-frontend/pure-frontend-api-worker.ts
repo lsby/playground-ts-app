@@ -17,6 +17,7 @@ import { 本地接口列表 } from './local-api-list'
 import {
   准备校验槽,
   升级校验错误,
+  开始校验心跳,
   标记已迁移,
   校验数据库完整性,
   记录校验失败,
@@ -56,8 +57,10 @@ async function 应用数据库槽覆盖(存储: 离线存储): Promise<void> {
 async function 初始化数据库(): Promise<void> {
   let 存储 = new 离线存储(项目标识)
   let 校验日志: Awaited<ReturnType<typeof 读取校验日志>>
+  let 心跳: ReturnType<typeof 开始校验心跳> | undefined
   try {
     校验日志 = await 读取校验日志(存储)
+    if (校验日志 !== undefined) 心跳 = 开始校验心跳(存储, 校验日志.id)
     if (校验日志 === undefined) {
       await 应用数据库槽覆盖(存储)
     } else {
@@ -80,6 +83,7 @@ async function 初始化数据库(): Promise<void> {
     }
     throw 错误
   } finally {
+    await 心跳?.停止()
     存储.关闭()
   }
 }
