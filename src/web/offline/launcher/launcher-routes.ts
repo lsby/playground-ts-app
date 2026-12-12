@@ -2,7 +2,6 @@
 
 import { 项目标识 } from '../../../app/meta-info'
 import {
-  启动器协议版本,
   外壳清单文件名,
   校验放行阶段,
   清单文件名,
@@ -14,8 +13,8 @@ import {
   版本目录前缀,
   版本缓存名,
 } from '../../../model/offline-version/offline-version'
-import { 外壳缓存名, 恢复页文件名, 校验查询参数名 } from '../offline-protocol'
-import { 存储, 获得作用域, 获得启动器脚本相对路径, 记录日志 } from './launcher-context'
+import { 恢复页文件名, 校验查询参数名 } from '../offline-protocol'
+import { 存储, 当前外壳缓存名, 获得作用域, 获得启动器脚本相对路径, 记录日志 } from './launcher-context'
 import { 注入健康脚本 } from './launcher-health'
 import { 确保已尝试恢复 } from './launcher-recovery-once'
 
@@ -75,7 +74,7 @@ async function 处理入口(请求: Request, 地址: URL, 相对路径: string):
     try {
       return await fetch(请求)
     } catch (错误) {
-      let 缓存的 = await caches.match(`${获得作用域().href}index.html`, { cacheName: 外壳缓存名(启动器协议版本) })
+      let 缓存的 = await caches.match(`${获得作用域().href}index.html`, { cacheName: 当前外壳缓存名() })
       if (缓存的 !== undefined) return 缓存的
       throw 错误
     }
@@ -142,7 +141,7 @@ async function 带健康脚本(响应: Response): Promise<Response> {
 }
 
 async function 处理外壳文件(请求: Request, 地址: URL): Promise<Response> {
-  let 命中 = await caches.match(`${地址.origin}${地址.pathname}`, { cacheName: 外壳缓存名(启动器协议版本) })
+  let 命中 = await caches.match(`${地址.origin}${地址.pathname}`, { cacheName: 当前外壳缓存名() })
   if (命中 !== undefined) return 命中
   // 其他同源请求放行
   return await fetch(请求)

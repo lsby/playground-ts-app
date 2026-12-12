@@ -10,6 +10,7 @@ import { 全局资源 } from '../../global/global'
 import { init } from '../../init/init'
 import { 验证密码 } from '../../model/user/user-validation'
 import { 设置数据库文件名覆盖 } from '../mock/db-dialect-mock'
+import { 启动运行日志收集 } from '../offline/offline-runtime-log'
 import { 离线存储 } from '../offline/offline-store'
 import { 应用浏览器迁移 } from './browser-database'
 import { 本地接口列表 } from './local-api-list'
@@ -24,6 +25,9 @@ import {
 } from './upgrade-verify'
 
 declare let self: DedicatedWorkerGlobalScope
+
+// 被启动器管理的版本 (地址在 /v/<版本>/ 下) 才收集运行日志; 普通 Web 与开发模式不做任何事
+if (读取自身版本() !== undefined) 启动运行日志收集('Worker', new 离线存储(项目标识))
 
 type 本地API请求 = { id: number; path: string; method: string; headers: Record<string, string>; body: string | null }
 type 本地Worker命令 =

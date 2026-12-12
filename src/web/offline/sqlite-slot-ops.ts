@@ -1,4 +1,5 @@
-import { close, exportDatabase, initSQLiteCore, query, withExistDB } from '@subframe7536/sqlite-wasm'
+import { close, exportDatabase, initSQLiteCore, query, run, withExistDB } from '@subframe7536/sqlite-wasm'
+import { SQLITE_ROW } from '@subframe7536/sqlite-wasm/constant'
 import { useIdbStorage } from '@subframe7536/sqlite-wasm/idb'
 import { z } from 'zod'
 
@@ -129,6 +130,104 @@ export async function 读取槽摘要(文件名: string): Promise<槽摘要> {
     let 完整性行 = await query(核心, 'PRAGMA integrity_check')
     let 外键行 = await query(核心, 'PRAGMA foreign_key_check')
     return { 迁移名列表: 迁移行.map((行) => 行.migration_name), 完整性问题: 评估完整性结果(完整性行, 外键行.length) }
+  } finally {
+    await close(核心)
+  }
+}
+
+export type 单元格 = string | number | null
+export type 结果集 = { columns: string[]; rows: 单元格[][]; truncated: boolean }
+export type SQL执行选项 = {
+  // 只读: 连接设为 query_only, 任何写入都会报错
+  只读: boolean
+  // 在一个事务里执行整个脚本, 任何一条失败整体回滚
+  事务: boolean
+  // 每个结果集最多返回的行数, 超出的只计数不返回
+  最大行数: number
+}
+export type SQL执行结果 = { 结果集: 结果集[]; 变更行数: number }
+
+function 规范单元格(值: unknown): 单元格 {
+  if (值 === null || typeof 值 === 'string' || typeof 值 === 'number') return 值
+  if (typeof 值 === 'bigint') return 值.toString()
+  if (值 instanceof Uint8Array) return `[BLOB ${值.byteLength} 字节]`
+  if (Array.isArray(值)) return `[BLOB ${值.length} 字节]`
+  return String(值)
+}
+
+/**
+ * 在槽上执行一段可含多条语句的 SQL, 返回每条产生结果的语句的结果集. 调用方负责持有数据库锁.
+ * 连接与业务一致开启外键约束. 事务模式失败时回滚并抛出原始错误
+ */
+export async function 执行SQL脚本(文件名: string, SQL: string, 选项: SQL执行选项): Promise<SQL执行结果> {
+  let 核心 = await 打开数据库核心(文件名)
+  try {
+    await run(核心, 'PRAGMA foreign_keys = ON')
+    if (选项.只读 === true) await run(核心, 'PRAGMA query_only = ON')
+    let 总变更前 = 读取总变更数(await query(核心, 'SELECT total_changes() AS n'))
+    if (选项.事务 === true) await run(核心, 选项.只读 ? 'BEGIN' : 'BEGIN IMMEDIATE')
+    let 结果集列表: 结果集[] = []
+    try {
+      for await (let 语句 of 核心.sqlite.statements(核心.pointer, SQL)) {
+        let 列名 = 核心.sqlite.column_names(语句)
+        let 行: 单元格[][] = []
+        let 总行数 = 0
+        while ((await 核心.sqlite.step(语句)) === SQLITE_ROW) {
+          总行数 += 1
+          if (行.length < 选项.最大行数) 行.push(核心.sqlite.row(语句).map(规范单元格))
+        }
+        if (列名.length !== 0) 结果集列表.push({ columns: 列名, rows: 行, truncated: 总行数 > 行.length })
+      }
+      if (选项.事务 === true) await run(核心, 'COMMIT')
+    } catch (错误) {
+      if (选项.事务 === true) {
+        try {
+          await run(核心, 'ROLLBACK')
+        } catch (回滚错误) {
+          console.error('回滚失败', 回滚错误)
+        }
+      }
+      throw 错误
+    }
+    let 总变更后 = 读取总变更数(await query(核心, 'SELECT total_changes() AS n'))
+    return { 结果集: 结果集列表, 变更行数: 总变更后 - 总变更前 }
+  } finally {
+    await close(核心)
+  }
+}
+
+function 读取总变更数(行: unknown): number {
+  return (
+    z
+      .array(z.object({ n: z.number() }).strict())
+      .length(1)
+      .parse(行)[0]?.n ?? 0
+  )
+}
+
+export type 槽诊断 = {
+  schema: Array<{ type: string; name: string; sql: string | null }>
+  // _prisma_migrations 的全部行 (没有此表时为空)
+  migrations: Array<Record<string, 单元格>>
+  // PRAGMA integrity_check 的全部返回行
+  integrityCheck: string[]
+}
+
+/** 诊断包用: 表结构, 迁移记录和完整性检查的原始结果. 数据库没有迁移记录表也不报错 */
+export async function 读取槽诊断(文件名: string): Promise<槽诊断> {
+  let 核心 = await 打开数据库核心(文件名)
+  try {
+    let schema = z
+      .array(z.object({ type: z.string(), name: z.string(), sql: z.string().nullable() }).strict())
+      .parse(await query(核心, 'SELECT type, name, sql FROM sqlite_master ORDER BY type, name'))
+    let 有迁移表 = schema.some((项) => 项.type === 'table' && 项.name === '_prisma_migrations')
+    let 迁移行 = 有迁移表 ? await query(核心, 'SELECT * FROM "_prisma_migrations" ORDER BY started_at') : []
+    let 完整性行 = await query(核心, 'PRAGMA integrity_check')
+    return {
+      schema,
+      migrations: 迁移行.map((行) => Object.fromEntries(Object.entries(行).map(([键, 值]) => [键, 规范单元格(值)]))),
+      integrityCheck: 完整性行.map((行) => String(Object.values(行)[0] ?? '')),
+    }
   } finally {
     await close(核心)
   }

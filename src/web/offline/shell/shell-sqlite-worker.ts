@@ -2,7 +2,15 @@
 
 import { z } from 'zod'
 import { 纯前端数据库锁名 } from '../offline-protocol'
-import { 导入数据库文件, 导出数据库文件, 是空间不足, 读取槽摘要 } from '../sqlite-slot-ops'
+import {
+  复制数据库,
+  导入数据库文件,
+  导出数据库文件,
+  执行SQL脚本,
+  是空间不足,
+  读取槽摘要,
+  读取槽诊断,
+} from '../sqlite-slot-ops'
 import { 外壳SQLite响应, 外壳SQLite成功结果模式, 外壳SQLite请求, 外壳SQLite请求模式 } from './shell-sqlite-protocol'
 
 // 恢复页自带的 SQLite Worker. 不依赖任何业务版本的代码, 业务版本坏了也能导出和导入数据库槽.
@@ -24,6 +32,21 @@ async function 执行(请求: 外壳SQLite请求): Promise<成功结果> {
     case '摘要': {
       let 摘要 = await 读取槽摘要(请求.fileName)
       return { op: '摘要', migrations: 摘要.迁移名列表, integrityProblem: 摘要.完整性问题 ?? null }
+    }
+    case '复制':
+      await 复制数据库(请求.fileName, 请求.targetFileName)
+      return { op: '复制' }
+    case '诊断': {
+      let 诊断 = await 读取槽诊断(请求.fileName)
+      return { op: '诊断', ...诊断 }
+    }
+    case '执行SQL': {
+      let 结果 = await 执行SQL脚本(请求.fileName, 请求.sql, {
+        只读: 请求.readonly,
+        事务: 请求.transaction,
+        最大行数: 请求.maxRows,
+      })
+      return { op: '执行SQL', resultSets: 结果.结果集, changes: 结果.变更行数 }
     }
   }
 }

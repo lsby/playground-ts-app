@@ -1,4 +1,5 @@
 import { 项目标识 } from '../../../app/meta-info'
+import type { 维护操作日志 } from '../../../model/offline-version/offline-maintenance'
 import {
   升级失败类型,
   升级失败类型模式,
@@ -35,6 +36,7 @@ import {
   恢复页文件名,
 } from '../../offline/offline-protocol'
 import { 启动运行锁协调, 读取校验日志id } from '../../offline/offline-run-lock'
+import { 启动运行日志收集 } from '../../offline/offline-runtime-log'
 import { 离线存储 } from '../../offline/offline-store'
 import { 持有版本操作锁, 版本操作被占用提示 } from '../../offline/offline-version-op'
 import { API管理器 } from './api-manager'
@@ -82,7 +84,11 @@ async function 清除待清除的登录令牌(): Promise<void> {
   if ((await 存储.取走待清除登录令牌标记()) === true) await API管理器.清除token()
 }
 
-if (获得启动器() !== undefined && 读取校验日志id() === undefined) API管理器.添加启动前置任务(清除待清除的登录令牌())
+if (获得启动器() !== undefined && 读取校验日志id() === undefined) {
+  API管理器.添加启动前置任务(清除待清除的登录令牌())
+  // 页面错误与未处理的 Promise 拒绝写入运行日志 (进入诊断包). 普通 Web 与开发模式没有启动器控制, 不会走到这里
+  启动运行日志收集('页面', 存储)
+}
 
 async function 在版本操作锁内<T>(任务: () => Promise<T>): Promise<T> {
   let 结果 = await 持有版本操作锁(任务)
@@ -248,6 +254,27 @@ export let 离线管理器 = {
   async 打开恢复页(): Promise<void> {
     if (获得启动器() === undefined) throw new Error('当前页面未被离线启动器控制')
     location.assign(new URL(恢复页文件名, (await navigator.serviceWorker.ready).scope))
+  },
+
+  /** 导出诊断包: 跳转到恢复页, 在其中勾选是否附带数据库后导出 (诊断包在恢复页生成, 不依赖业务版本) */
+  async 导出诊断包(): Promise<void> {
+    await 离线管理器.打开恢复页()
+  },
+
+  /** 应用补丁: 跳转到恢复页, 选择开发者签名的补丁文件, 验签并确认后应用. 未签名的补丁只能在维护台高级模式运行 */
+  async 应用补丁(): Promise<void> {
+    await 离线管理器.打开恢复页()
+  },
+
+  /** 安装离线安装包: 跳转到恢复页, 选择离线安装包文件安装或修复版本 */
+  async 安装离线安装包(): Promise<void> {
+    await 离线管理器.打开恢复页()
+  },
+
+  /** 读取最近的维护操作日志 (补丁, 安装包, 回退, 备份, 维护台等), 最新的在前 */
+  async 读取维护操作日志(条数: number = 100): Promise<维护操作日志[]> {
+    if (获得启动器() === undefined) throw new Error('当前页面未被离线启动器控制')
+    return await 存储.读最近维护日志(条数)
   },
 
   /** 导出备份: 跳转到恢复页, 在槽列表中选择要导出的槽 */

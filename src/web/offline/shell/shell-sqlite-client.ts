@@ -1,4 +1,5 @@
-import { 外壳SQLite响应, 外壳SQLite响应模式 } from './shell-sqlite-protocol'
+import { z } from 'zod'
+import { 外壳SQLite响应, 外壳SQLite响应模式, 结果集模式 } from './shell-sqlite-protocol'
 
 // 恢复页使用外壳 SQLite Worker 的客户端. Worker 在第一次使用时创建, 用完调用 关闭 终止
 
@@ -15,6 +16,9 @@ type 请求内容 =
   | { op: '导出'; fileName: string }
   | { op: '导入'; fileName: string; bytes: Uint8Array<ArrayBuffer> }
   | { op: '摘要'; fileName: string }
+  | { op: '复制'; fileName: string; targetFileName: string }
+  | { op: '诊断'; fileName: string }
+  | { op: '执行SQL'; fileName: string; sql: string; readonly: boolean; transaction: boolean; maxRows: number }
 type 成功结果 = Extract<外壳SQLite响应, { ok: true }>['result']
 
 export class 外壳SQLite客户端 {
@@ -67,6 +71,41 @@ export class 外壳SQLite客户端 {
     let 结果 = await this.发送({ op: '摘要', fileName: 文件名 })
     if (结果.op !== '摘要') throw new Error('外壳 SQLite Worker 返回了不匹配的结果')
     return { 迁移名列表: 结果.migrations, 完整性问题: 结果.integrityProblem ?? undefined }
+  }
+
+  /** 把源槽的数据库文件复制成新文件 (整个过程在 Worker 内, 字节不经过页面). 源库为空时不创建新库 */
+  public async 复制(源文件名: string, 目标文件名: string): Promise<void> {
+    await this.发送({ op: '复制', fileName: 源文件名, targetFileName: 目标文件名 })
+  }
+
+  public async 诊断(
+    文件名: string,
+  ): Promise<{
+    表结构: Array<{ type: string; name: string; sql: string | null }>
+    迁移记录: Array<Record<string, string | number | null>>
+    完整性检查: string[]
+  }> {
+    let 结果 = await this.发送({ op: '诊断', fileName: 文件名 })
+    if (结果.op !== '诊断') throw new Error('外壳 SQLite Worker 返回了不匹配的结果')
+    return { 表结构: 结果.schema, 迁移记录: 结果.migrations, 完整性检查: 结果.integrityCheck }
+  }
+
+  /** 执行一段 SQL (可含多条语句), 返回结果集与变更行数. 只读模式下任何写入都会报错 */
+  public async 执行SQL(
+    文件名: string,
+    SQL: string,
+    选项: { 只读: boolean; 事务: boolean; 最大行数: number },
+  ): Promise<{ 结果集: z.infer<typeof 结果集模式>[]; 变更行数: number }> {
+    let 结果 = await this.发送({
+      op: '执行SQL',
+      fileName: 文件名,
+      sql: SQL,
+      readonly: 选项.只读,
+      transaction: 选项.事务,
+      maxRows: 选项.最大行数,
+    })
+    if (结果.op !== '执行SQL') throw new Error('外壳 SQLite Worker 返回了不匹配的结果')
+    return { 结果集: 结果.resultSets, 变更行数: 结果.changes }
   }
 
   public 关闭(): void {

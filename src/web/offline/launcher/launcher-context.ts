@@ -1,12 +1,23 @@
 /// <reference lib="webworker" />
 
+import { z } from 'zod'
 import { 项目标识 } from '../../../app/meta-info'
-import { 运行日志 } from '../../../model/offline-version/offline-version'
+import { 启动器协议版本, 运行日志 } from '../../../model/offline-version/offline-version'
+import { 外壳缓存名 } from '../offline-protocol'
 import { 离线存储 } from '../offline-store'
 
 declare let self: ServiceWorkerGlobalScope
 
 export let 存储 = new 离线存储(项目标识)
+
+/** 当前启动器对应的外壳缓存名. 外壳指纹由构建脚本追加在 sw.js 末尾 (见 scripts/public/offline/build-offline.ts) */
+export function 当前外壳缓存名(): string {
+  let 指纹 = z
+    .string()
+    .regex(/^[0-9a-f]{64}$/u)
+    .parse(Reflect.get(globalThis, '离线外壳指纹'))
+  return 外壳缓存名(启动器协议版本, 指纹)
+}
 
 /** 启动器作用域 URL, 以 / 结尾 */
 export function 获得作用域(): URL {

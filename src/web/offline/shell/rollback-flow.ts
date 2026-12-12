@@ -1,5 +1,6 @@
 import { 项目标识 } from '../../../app/meta-info'
 import { 登录令牌存储键 } from '../../global/manager/api-token-key'
+import { 记录维护操作 } from '../offline-maintenance-log'
 import { 提交回退, 检查回退前置 } from '../offline-manage'
 import { 升级频道名 } from '../offline-protocol'
 import { 离线存储 } from '../offline-store'
@@ -10,14 +11,6 @@ import { 广播升级消息, 广播操作取消, 持有版本操作锁, 版本�
 
 export type 回退结果 =
   { 结果: '成功' } | { 结果: '被占用'; 说明: string } | { 结果: '拒绝'; 说明: string } | { 结果: '失败'; 说明: string }
-
-async function 写日志(存储: 离线存储, level: 'info' | 'error', message: string): Promise<void> {
-  try {
-    await 存储.追加运行日志({ at: Date.now(), level, source: '维护', message })
-  } catch (错误) {
-    console.error('写入运行日志失败', 错误, message)
-  }
-}
 
 function 取说明(错误: unknown): string {
   return 错误 instanceof Error ? 错误.message : String(错误)
@@ -42,11 +35,11 @@ export async function 运行回退(槽id: string): Promise<回退结果> {
           localStorage.removeItem(登录令牌存储键)
           广播升级消息(频道, { type: '版本已切换', version: 前置.槽.version })
         })
-        await 写日志(存储, 'info', `回退成功: ${前置.指针.version} -> ${前置.槽.version} (数据库槽 ${前置.槽.id})`)
+        await 记录维护操作(存储, '回退', `${前置.指针.version} -> ${前置.槽.version} (数据库槽 ${前置.槽.id})`, true)
         return { 结果: '成功' }
       } catch (错误) {
         广播操作取消(频道, 操作id, undefined, 取说明(错误))
-        await 写日志(存储, 'error', `回退失败: ${取说明(错误)}`)
+        await 记录维护操作(存储, '回退', `数据库槽 ${槽id}: ${取说明(错误)}`, false)
         return { 结果: '失败', 说明: 取说明(错误) }
       }
     })

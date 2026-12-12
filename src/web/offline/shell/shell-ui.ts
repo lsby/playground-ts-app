@@ -102,3 +102,14 @@ export function 创建表格(表头: string[], 行: Array<Array<string | HTMLEle
     }),
   })
 }
+
+/** 触发浏览器下载一个 Blob */
+export function 下载文件(内容: Blob, 文件名: string): void {
+  let 地址 = URL.createObjectURL(内容)
+  let 链接 = 创建元素('a', { href: 地址, download: 文件名 })
+  document.body.appendChild(链接)
+  链接.click()
+  链接.remove()
+  // 给浏览器一点时间开始下载再释放
+  setTimeout(() => URL.revokeObjectURL(地址), 60000)
+}

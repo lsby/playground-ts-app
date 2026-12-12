@@ -138,6 +138,21 @@ export function 固定启动器位置(外壳目录: string, 公共路径: string
   }
 }
 
+// 浏览器只在 sw.js 字节变化时安装新启动器并重新缓存外壳. 外壳页面改了而 sw.js 没变时用户拿不到新外壳,
+// 因此把全部外壳文件的指纹追加到 sw.js 末尾的注释里, 外壳任何变化都会让 sw.js 变化
+function 写入外壳指纹(暂存目录: string, 外壳文件: string[]): void {
+  let 启动器路径 = path.join(暂存目录, 'sw.js')
+  if (外壳文件.includes('sw.js') === false || fs.existsSync(启动器路径) === false)
+    throw new 网站发布错误('外壳产物缺少根目录 sw.js')
+  let 摘要 = crypto.createHash('sha256')
+  for (let 相对 of [...外壳文件].sort()) {
+    摘要.update(相对)
+    摘要.update(fs.readFileSync(path.join(暂存目录, 相对)))
+  }
+  // 追加为全局常量, 启动器用它区分各自的外壳缓存 (launcher-context.ts 的 当前外壳缓存名)
+  fs.appendFileSync(启动器路径, `\nglobalThis['离线外壳指纹'] = '${摘要.digest('hex')}';\n`)
+}
+
 // 把业务产物和外壳产物拼成最终目录结构, 并生成清单与签名. 暂存目录 = 最终产物目录的内容
 export function 组装离线产物(参数: {
   业务目录: string
@@ -162,6 +177,7 @@ export function 组装离线产物(参数: {
     (相对): boolean => 相对.startsWith('v/') === false && 非外壳文件.has(相对) === false,
   )
   写入JSON(path.join(暂存目录, 外壳清单文件名), 外壳清单模式.parse({ schemaVersion: 1, files: 外壳文件 }))
+  写入外壳指纹(暂存目录, 外壳文件)
 
   // 版本清单
   let 版本文件 = 列出相对文件(版本目录路径).filter((相对): boolean => 相对 !== 清单文件名 && 相对 !== 清单签名文件名)

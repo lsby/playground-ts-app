@@ -63,7 +63,10 @@ export type 安装进度 = z.infer<typeof 安装进度模式>
 export let 启动成功事件名 = 'offline-app-started'
 export let 恢复页文件名 = 'recovery.html'
 export let 启动器脚本文件名 = 'sw.js'
-export let 外壳缓存名 = (协议版本: number): string => `${项目标识}-shell-${协议版本}`
+export let 外壳缓存名前缀 = `${项目标识}-shell-`
+// 带外壳指纹: 新旧启动器各用各的外壳缓存, 新启动器安装失败不会破坏旧启动器正在使用的缓存
+export let 外壳缓存名 = (协议版本: number, 外壳指纹: string): string =>
+  `${外壳缓存名前缀}${协议版本}-${外壳指纹.slice(0, 16)}`
 
 // 升级相关的锁与页面约定
 // 升级锁: 升级页全程独占, 页面关闭, 崩溃, 断电时由浏览器自动释放. 断电恢复只在能立即拿到它时才处理

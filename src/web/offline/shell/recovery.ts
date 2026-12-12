@@ -2,6 +2,7 @@ import { 项目标识 } from '../../../app/meta-info'
 import { 备份文件扩展名 } from '../../../model/offline-version/offline-version'
 import { 创建元素 } from '../../global/tools/create-element'
 import { 格式化文件大小 } from '../../global/tools/format-file-size'
+import { 记录维护操作 } from '../offline-maintenance-log'
 import {
   列出版本与槽,
   删除计划,
@@ -15,11 +16,14 @@ import {
   规划删除版本,
 } from '../offline-manage'
 import { 回退意图存储键, 回退意图模式 } from '../offline-protocol'
+import { 启动运行日志收集 } from '../offline-runtime-log'
 import { 离线存储 } from '../offline-store'
 import { 持有版本操作锁, 版本操作被占用提示 } from '../offline-version-op'
 import { 导入备份, 导出备份 } from './backup-flow'
+import { 显示维护台警告 } from './maintenance-console'
+import { 创建维护分区 } from './recovery-maintenance-ui'
 import { 运行回退 } from './rollback-flow'
-import { 创建分区, 创建危险按钮, 创建按钮, 创建次要按钮, 创建段落, 创建表格, 创建页面容器 } from './shell-ui'
+import { 下载文件, 创建分区, 创建危险按钮, 创建按钮, 创建次要按钮, 创建段落, 创建表格, 创建页面容器 } from './shell-ui'
 
 // 外壳恢复页: 独立于任何业务版本, 业务版本坏了也能回退, 导出备份, 清理空间.
 // 恢复页本身不持有运行锁. 所有会改动版本和槽的操作都先拿版本操作锁
@@ -29,6 +33,8 @@ let 作用域 = new URL('.', location.href).href
 let 容器 = 创建页面容器('恢复页')
 let 消息区 = 创建元素('div', { style: { marginBottom: 'var(--间距-4)', whiteSpace: 'pre-wrap' } })
 let 内容区 = 创建元素('div')
+// 维护台独占整个页面: 进入时隐藏恢复页的其他内容
+let 维护台宿主 = 创建元素('div', { style: { display: 'none' } })
 let 忙碌 = false
 
 function 格式化时间(毫秒: number): string {
@@ -79,23 +85,17 @@ async function 在版本操作锁内<T>(任务: () => Promise<T>): Promise<T> {
   return 锁结果.值
 }
 
-async function 写维护日志(level: 'info' | 'error', message: string): Promise<void> {
-  try {
-    await 存储.追加运行日志({ at: Date.now(), level, source: '维护', message })
-  } catch (错误) {
-    console.error('写入运行日志失败', 错误, message)
-  }
-}
-
 async function 执行删除计划(描述: string, 计划: 删除计划, 同时收走孤立文件: boolean): Promise<string> {
   let 孤立数量 = 0
   await 在版本操作锁内(async (): Promise<void> => {
     await 执行删除(存储, 计划)
     if (同时收走孤立文件 === true) 孤立数量 = await 清理孤立槽文件(存储)
   })
-  await 写维护日志(
-    'info',
+  await 记录维护操作(
+    存储,
+    '删除版本与槽',
     `${描述}: 版本 [${计划.版本.join(', ')}], 数据库槽 ${计划.槽id.length} 个, 估算腾出 ${格式化文件大小(计划.可腾出字节)}`,
+    true,
   )
   return `${描述}完成, 估算腾出 ${格式化文件大小(计划.可腾出字节)}${孤立数量 === 0 ? '' : `, 另清理了 ${孤立数量} 个没有记录的残留数据库文件`}`
 }
@@ -169,14 +169,8 @@ function 导出槽(槽: 槽条目): void {
     let 结果 = await 导出备份(槽.槽.id)
     switch (结果.结果) {
       case '成功': {
-        let 地址 = URL.createObjectURL(结果.内容)
-        let 链接 = 创建元素('a', { href: 地址, download: 结果.文件名 })
-        document.body.appendChild(链接)
-        链接.click()
-        链接.remove()
-        // 给浏览器一点时间开始下载再释放
-        setTimeout(() => URL.revokeObjectURL(地址), 60000)
-        await 写维护日志('info', `导出备份: 数据库槽 ${槽.槽.id} (版本 ${槽.槽.version}) -> ${结果.文件名}`)
+        下载文件(结果.内容, 结果.文件名)
+        await 记录维护操作(存储, '导出备份', `数据库槽 ${槽.槽.id} (版本 ${槽.槽.version}) -> ${结果.文件名}`, true)
         return `已导出 ${结果.文件名} (${格式化文件大小(结果.内容.size)}), 请妥善保存`
       }
       case '被占用':
@@ -192,7 +186,7 @@ function 选择备份文件(文件: File): void {
     switch (结果.结果) {
       case '成功': {
         let 新槽id = 结果.新槽id
-        await 写维护日志('info', `导入备份: ${文件.name} -> 新数据库槽 ${新槽id} (版本 ${结果.版本})`)
+        await 记录维护操作(存储, '导入备份', `${文件.name} -> 新数据库槽 ${新槽id} (版本 ${结果.版本})`, true)
         显示消息(
           `导入完成: 新数据库槽 ${简写标识(新槽id)} (版本 ${结果.版本}, ${格式化文件大小(结果.文件大小)}). 没有覆盖任何现有数据. 可以立即切换过去.`,
           false,
@@ -328,6 +322,7 @@ async function 渲染(): Promise<void> {
         children: [创建次要按钮('申请持久存储', 申请持久存储), 创建危险按钮('一键清理所有非当前版本和槽', 一键清理)],
       }),
     ]),
+    ...创建维护分区({ 存储, 作用域, 运行操作, 显示消息, 进入维护台 }),
     创建分区('最近运行日志', [
       创建表格(
         ['时间', '级别', '来源', '内容'],
@@ -348,8 +343,20 @@ function 读取回退意图(): string | undefined {
   return 解析.data.slotId
 }
 
+function 进入维护台(): void {
+  消息区.style.display = 'none'
+  内容区.style.display = 'none'
+  维护台宿主.style.display = ''
+  显示维护台警告(维护台宿主, 作用域, (): void => {
+    维护台宿主.style.display = 'none'
+    消息区.style.display = ''
+    内容区.style.display = ''
+  })
+}
+
 async function 启动(): Promise<void> {
-  容器.append(消息区, 内容区)
+  启动运行日志收集('页面', 存储)
+  容器.append(消息区, 内容区, 维护台宿主)
   await 渲染()
   let 意图槽id = 读取回退意图()
   if (意图槽id !== undefined) await 运行操作('回退', () => 执行回退(意图槽id))

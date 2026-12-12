@@ -3,8 +3,8 @@
 // 启动器 (Service Worker). 只负责版本路由, 缓存与恢复, 不含业务代码
 
 import { 启动器协议版本, 外壳清单文件名, 外壳清单模式 } from '../../../model/offline-version/offline-version'
-import { 启动器响应, 启动器脚本文件名, 启动器请求模式, 外壳缓存名 } from '../offline-protocol'
-import { 串行执行, 存储, 获得作用域, 获得启动器脚本相对路径, 记录日志 } from './launcher-context'
+import { 启动器响应, 启动器脚本文件名, 启动器请求模式 } from '../offline-protocol'
+import { 串行执行, 存储, 当前外壳缓存名, 获得作用域, 获得启动器脚本相对路径, 记录日志 } from './launcher-context'
 import { 首次安装 } from './launcher-install'
 import { 恢复未完成的升级, 清理残留缓存, 记录启动器协议 } from './launcher-maintenance'
 import { 确保已尝试恢复 } from './launcher-recovery-once'
@@ -21,7 +21,7 @@ async function 安装外壳缓存(): Promise<void> {
   let 清单响应 = await fetch(`${根}${外壳清单文件名}`, { cache: 'no-store' })
   if (清单响应.ok === false) throw new Error(`下载外壳清单失败 (${清单响应.status})`)
   let 清单 = 外壳清单模式.parse(await 清单响应.json())
-  let 缓存名 = 外壳缓存名(启动器协议版本)
+  let 缓存名 = 当前外壳缓存名()
   await caches.delete(缓存名)
   let 缓存 = await caches.open(缓存名)
   try {

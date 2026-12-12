@@ -64,10 +64,11 @@ export class API管理器类 {
     this.启动前置任务 = Promise.all([this.启动前置任务, 任务]).then((): void => undefined)
   }
 
-  public 设置token(token: string): Promise<void> {
+  public async 设置token(token: string): Promise<void> {
+    // 启动前置任务可能会清除令牌 (离线版本切换后), 必须先等它完成, 否则会清掉刚登录得到的新令牌
+    await this.启动前置任务
     this.token = token
     localStorage.setItem(this.本地存储名称, token)
-    return Promise.resolve()
   }
   public 清除token(): Promise<void> {
     this.token = null

@@ -54,7 +54,7 @@ export async function 导出备份(槽id: string): Promise<导出结果> {
 }
 
 /** 估算导入需要的空间: 文件本身加上读写过程中的副本. 浏览器无法估算时不拦截, 由写入时的空间不足错误兜底 */
-async function 检查剩余空间(需要字节: number): Promise<string | undefined> {
+export async function 检查剩余空间(需要字节: number): Promise<string | undefined> {
   let 估算 = await navigator.storage.estimate()
   if (估算.usage === undefined || 估算.quota === undefined) return undefined
   let 剩余 = 估算.quota - 估算.usage

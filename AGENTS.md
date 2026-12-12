@@ -133,7 +133,7 @@
 
 ### 纯前端
 
-- **定位**: 纯前端用于无需部署后端的场景, 页面和资源仍通过网络加载, 不承诺离线使用; 框架不提供本地与远程数据同步机制。
+- **定位**: 纯前端用于无需部署后端的场景, 默认页面和资源仍通过网络加载, 不承诺离线使用; 框架不提供本地与远程数据同步机制。需要离线版本, 版本留存与回退, 补丁, 诊断包和本地维护台时可开启离线版本框架, 设计与使用指南见 [doc/framework/pwa-offline-design.md](doc/framework/pwa-offline-design.md)。
 
 - **核心架构设计**: 纯前端 (Pure Frontend) 的核心组件（API Worker, SQLite Worker, IndexedDB 持久化）、生成与配置、以及并发锁机制等详细设计，请参见 [doc/framework/pure-frontend.md](doc/framework/pure-frontend.md)。
 - **注意**: 纯前端标注的接口会在本地浏览器运行，开发时必须运行完整的 `npm run task -- dev:pure-frontend` 以监听派生文件的更新。
