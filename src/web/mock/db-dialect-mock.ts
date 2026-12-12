@@ -35,7 +35,16 @@ class 浏览器SQLite数据库适配器 extends WaSqliteWorkerDialect {
 export let 创建浏览器sqlite数据库适配器 = (fileName: string): 浏览器SQLite数据库适配器 =>
   new 浏览器SQLite数据库适配器(fileName)
 
+// 离线版本框架按当前指针选定数据库槽后, 用槽的文件名覆盖默认文件名 (原样使用, 不再加项目标识前缀)
+let 数据库文件名覆盖: string | undefined
+
+export function 设置数据库文件名覆盖(文件名: string | undefined): void {
+  if (文件名 === '') throw new Error('数据库文件名覆盖不能为空字符串')
+  数据库文件名覆盖 = 文件名
+}
+
 export function 创建sqlite数据库适配器(path: string): 浏览器SQLite数据库适配器 {
+  if (数据库文件名覆盖 !== undefined) return 创建浏览器sqlite数据库适配器(数据库文件名覆盖)
   let 文件名 = path.split(/[/\\]/).pop()
   if (文件名 === undefined || 文件名 === '') throw new Error('无法从数据库路径获得文件名')
   return 创建浏览器sqlite数据库适配器(`${项目标识}-${文件名}`)

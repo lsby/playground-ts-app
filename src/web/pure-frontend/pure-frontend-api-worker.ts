@@ -4,27 +4,126 @@ import { 任意接口, 执行已匹配接口, 默认请求附加参数 } from '@
 import bcrypt from 'bcryptjs'
 import { Request, Response } from 'express'
 import { sql } from 'kysely'
+import { 项目标识 } from '../../app/meta-info'
 import { 获得环境变量 } from '../../global/env/env'
 import { 全局资源 } from '../../global/global'
 import { init } from '../../init/init'
 import { 验证密码 } from '../../model/user/user-validation'
+import { 设置数据库文件名覆盖 } from '../mock/db-dialect-mock'
+import { 启动运行日志收集 } from '../offline/offline-runtime-log'
+import { 离线存储 } from '../offline/offline-store'
 import { 应用浏览器迁移 } from './browser-database'
 import { 本地接口列表 } from './local-api-list'
+import {
+  准备校验槽,
+  升级校验错误,
+  开始校验心跳,
+  标记已迁移,
+  校验数据库完整性,
+  记录校验失败,
+  读取校验日志,
+  读取自身版本,
+} from './upgrade-verify'
 
 declare let self: DedicatedWorkerGlobalScope
+
+// 被启动器管理的版本 (地址在 /v/<版本>/ 下) 才收集运行日志; 普通 Web 与开发模式不做任何事
+if (读取自身版本() !== undefined) 启动运行日志收集('Worker', new 离线存储(项目标识))
 
 type 本地API请求 = { id: number; path: string; method: string; headers: Record<string, string>; body: string | null }
 type 本地Worker命令 =
   | { id: number; command: 'reset-admin-password'; password: string }
   | { id: number; command: 'reset-database' }
+  // 只确保数据库已初始化 (校验模式下会完成复制, 迁移与完整性检查), 供升级校验使用
+  | { id: number; command: 'verify-ready' }
 type 本地Worker消息 = 本地API请求 | 本地Worker命令
-type 本地API响应 = { id: number; status: number; body: string }
+// slotSwitched 为 true 表示当前指针已不是本 Worker 打开的槽, 页面收到后刷新 (见 pure-frontend-client.ts)
+type 本地API响应 = { id: number; status: number; body: string; slotSwitched?: true }
 let 已初始化 = false
+let 初始化失败: unknown
+// 本 Worker 打开的数据库槽 (离线版本框架已安装且不是校验模式时才有). 之后每个请求都核对当前指针仍是它
+let 已打开槽: { 槽id: string; 版本: string } | undefined
+let 切换检查存储: 离线存储 | undefined
+
+// 离线版本框架已安装 (存在当前指针) 时, 按指针指向的数据库槽打开数据库; 否则保持默认行为
+async function 应用数据库槽覆盖(存储: 离线存储): Promise<void> {
+  let 指针 = await 存储.读当前指针()
+  if (指针 === undefined) return
+  // 版本与指针不一致 (例如升级提交后仍未刷新的旧页面) 时, 拒绝用错误版本的代码打开数据库
+  let 自身版本 = 读取自身版本()
+  if (自身版本 !== undefined && 自身版本 !== 指针.version)
+    throw new Error(`页面版本 ${自身版本} 与当前版本 ${指针.version} 不一致, 请刷新页面`)
+  let 槽 = await 存储.读数据库槽(指针.slotId)
+  if (槽 === undefined) throw new Error(`当前指针指向的数据库槽不存在: ${指针.slotId}`)
+  设置数据库文件名覆盖(槽.fileName)
+  已打开槽 = { 槽id: 指针.slotId, 版本: 指针.version }
+}
+
+/**
+ * 纵深防御: 每个本地接口请求 (此时调用方持有数据库锁) 核对当前指针指向的仍是本 Worker 打开的槽.
+ * 升级, 回退, 补丁切换指针之前都会让页面释放运行锁并终止 Worker, 正常情况下这里永远一致; 不一致说明页面错过了退出通知 (被挂起等),
+ * 这时拒绝请求, 由页面刷新到当前版本
+ */
+async function 槽已被切换(): Promise<boolean> {
+  if (已打开槽 === undefined) return false
+  切换检查存储 ??= new 离线存储(项目标识)
+  let 指针 = await 切换检查存储.读当前指针()
+  return 指针 === undefined || 指针.slotId !== 已打开槽.槽id || 指针.version !== 已打开槽.版本
+}
+
+function 数据库已切换响应(id: number): 本地API响应 {
+  return {
+    id,
+    status: 500,
+    body: JSON.stringify({ status: 'unexpected', data: '本地数据库已切换到其他版本, 请刷新页面' }),
+    slotSwitched: true,
+  }
+}
+
+async function 初始化数据库(): Promise<void> {
+  let 存储 = new 离线存储(项目标识)
+  let 校验日志: Awaited<ReturnType<typeof 读取校验日志>>
+  let 心跳: ReturnType<typeof 开始校验心跳> | undefined
+  try {
+    校验日志 = await 读取校验日志(存储)
+    if (校验日志 !== undefined) 心跳 = 开始校验心跳(存储, 校验日志.id)
+    if (校验日志 === undefined) {
+      await 应用数据库槽覆盖(存储)
+    } else {
+      let 新槽 = await 准备校验槽(存储, 校验日志)
+      设置数据库文件名覆盖(新槽.fileName)
+    }
+    await 应用浏览器迁移(全局资源.获得数据库().获得句柄())
+    if (校验日志 !== undefined) {
+      await 校验数据库完整性(全局资源.获得数据库().获得句柄())
+      await 标记已迁移(存储, 校验日志.id)
+    }
+    await init()
+  } catch (错误) {
+    if (校验日志 !== undefined) {
+      let 包装 =
+        错误 instanceof 升级校验错误
+          ? 错误
+          : new 升级校验错误('必然性', 错误 instanceof Error ? 错误.message : String(错误))
+      await 记录校验失败(存储, 校验日志.id, 包装)
+    }
+    throw 错误
+  } finally {
+    await 心跳?.停止()
+    存储.关闭()
+  }
+}
 
 async function 确保已初始化(): Promise<void> {
   if (已初始化 === true) return
-  await 应用浏览器迁移(全局资源.获得数据库().获得句柄())
-  await init()
+  // 初始化失败后不重试, 避免校验模式重复复制数据库, 也让后续请求得到同一个明确的错误
+  if (初始化失败 !== undefined) throw 初始化失败
+  try {
+    await 初始化数据库()
+  } catch (错误) {
+    初始化失败 = 错误
+    throw 错误
+  }
   已初始化 = true
 }
 
@@ -45,6 +144,7 @@ self.addEventListener('message', (event: MessageEvent<本地Worker消息>) => {
 })
 
 async function 处理命令(命令: 本地Worker命令): Promise<本地API响应> {
+  if (命令.command !== 'verify-ready' && (await 槽已被切换()) === true) return 数据库已切换响应(命令.id)
   switch (命令.command) {
     case 'reset-admin-password': {
       await 确保已初始化()
@@ -67,6 +167,9 @@ async function 处理命令(命令: 本地Worker命令): Promise<本地API响应
         .execute()
       return 本地返回(命令.id, 'success', {})
     }
+    case 'verify-ready':
+      await 确保已初始化()
+      return 本地返回(命令.id, 'success', {})
     case 'reset-database': {
       await 确保已初始化()
       let 数据库 = 全局资源.获得数据库().获得句柄()
@@ -91,6 +194,7 @@ function 本地返回(id: number, status: 'success' | 'fail' | 'unexpected', dat
 }
 
 async function 处理请求(请求: 本地API请求): Promise<本地API响应> {
+  if ((await 槽已被切换()) === true) return 数据库已切换响应(请求.id)
   await 确保已初始化()
   let url = new URL(请求.path, self.location.origin)
   let 匹配接口: 任意接口 | undefined
