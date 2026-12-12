@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { z } from 'zod'
+import { 项目标识 } from '../../src/app/meta-info'
 import { 版本目录 } from '../../src/model/offline-version/offline-version'
 import { Parcel基础参数, 纯前端生产环境文件 } from '../task/model/task-common'
 import { 命令, 执行任务 } from '../task/model/task-runner'
@@ -19,6 +20,7 @@ import {
   读取离线配置,
   验证离线产物,
 } from './offline/build-offline'
+import { 存档离线安装包 } from './offline/package-core'
 import { 写入发布信息, 创建发布信息, 发布信息文件名, 发布信息模式 } from './release-info'
 import { 公共路径模式, 网站发布错误, 网站项目根目录, 读取网站配置, type 网站配置 } from './web-config'
 
@@ -118,6 +120,9 @@ async function 构建离线网站(公共路径: string, 产物目录: string, �
   )
   检查产物不含私钥(离线暂存目录, 离线配置.私钥)
   验证离线产物(离线暂存目录, 离线配置.公钥列表)
+  // 存档放在 dist/offline-packages (不在任何平台产物目录内), 不会被上传
+  let 存档文件 = 存档离线安装包(离线暂存目录, 版本, 项目标识, path.basename(产物目录), 离线配置.公钥列表)
+  console.log(`离线安装包已存档: ${存档文件}`)
   复制网站产物(离线暂存目录, 产物目录)
   fs.rmSync(离线暂存目录, { recursive: true, force: true })
   fs.rmSync(外壳构建目录, { recursive: true, force: true })

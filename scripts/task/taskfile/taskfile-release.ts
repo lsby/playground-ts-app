@@ -42,6 +42,21 @@ export let 发布任务表 = 定义任务({
     运行: 命令('tsx', 'scripts/public/offline/keygen.ts'),
     传递参数: true,
   },
+  'pwa:patch': {
+    说明: '签发离线版本补丁, 参数 --desc <补丁描述.json> --out <补丁文件>; 私钥读取自发布配置, 签完立即验签',
+    运行: 命令('tsx', 'scripts/public/offline/offline-patch.ts'),
+    传递参数: true,
+  },
+  'pwa:package': {
+    说明: '从已构建的离线产物打离线安装包, 参数 --platform <oss|github-pages> [--version <版本号>] [--out <文件>]',
+    运行: 命令('tsx', 'scripts/public/offline/offline-package.ts'),
+    传递参数: true,
+  },
+  'pwa:diagnostics': {
+    说明: '校验并查看诊断包, 参数 --file <诊断包.json> [--export-db <输出.db>]',
+    运行: 命令('tsx', 'scripts/public/offline/offline-diagnostics.ts'),
+    传递参数: true,
+  },
   'public:web:offline-preview': {
     说明: '在 127.0.0.1 上预览已构建的离线版本网站, 参数 --platform <oss|github-pages> --port <端口>',
     运行: 命令('tsx', 'scripts/public/offline/preview-server.ts'),
