@@ -63,7 +63,10 @@ export async function 下载版本包(清单: 版本清单, 基础地址: string
   let 完成字节 = 0
   let 完成文件 = 0
   let 下一个 = 0
-  let 汇报 = (): void =>
+  // 任何一个文件失败后, 其他并发的下载不再领新文件, 也不再广播进度: 否则迟到的进度会盖掉页面上的失败提示
+  let 已失败 = false
+  let 汇报 = (): void => {
+    if (已失败 === true) return
     广播({
       type: '进度',
       phase: '下载文件',
@@ -72,18 +75,28 @@ export async function 下载版本包(清单: 版本清单, 基础地址: string
       doneFiles: 完成文件,
       totalFiles: 清单.files.length,
     })
+  }
   汇报()
   let 工作 = async (): Promise<void> => {
     for (;;) {
       let 文件 = 清单.files[下一个++]
-      if (文件 === undefined) return
-      await 下载并校验文件(基础地址, 文件, 缓存)
+      if (文件 === undefined || 已失败 === true) return
+      try {
+        await 下载并校验文件(基础地址, 文件, 缓存)
+      } catch (错误) {
+        已失败 = true
+        throw 错误
+      }
       完成字节 += 文件.size
       完成文件++
       汇报()
     }
   }
-  await Promise.all(Array.from({ length: Math.min(并发下载数, 清单.files.length) }, 工作))
+  // 等全部并发下载收尾后再抛出失败, 调用方随后删除缓存时就不会再有迟到的写入
+  let 结果们 = await Promise.allSettled(Array.from({ length: Math.min(并发下载数, 清单.files.length) }, 工作))
+  for (let 结果 of 结果们) {
+    if (结果.status === 'rejected') throw 结果.reason
+  }
 }
 
 export function 广播阶段(phase: Extract<安装进度, { type: '进度' }>['phase'], 清单?: 版本清单): void {

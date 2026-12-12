@@ -91,6 +91,9 @@ async function 处理请求消息(数据: unknown): Promise<启动器响应> {
       return { kind: '升级下载完成', downloadedNew: 结果.downloadedNew }
     }
     case '报告启动成功':
+      // 启动器一直活着时升级页被关闭, 不会触发唤醒时的恢复. 业务页面每次启动都会报告, 顺便尝试恢复一次:
+      // 恢复只在能立即拿到升级锁 (没有活着的升级页) 时才动手, 不会误伤进行中的升级
+      void 串行执行(恢复未完成的升级)
       return { kind: '已处理' }
     case '记录运行日志':
       await 记录日志(请求.level, 请求.message, 请求.source)
