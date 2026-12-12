@@ -73,8 +73,11 @@ async function 等待登录页(引擎: 离线测试引擎, 站点根: string): P
 
 /** 在登录页重设本机管理员密码 (写入数据库) */
 export async function 重设管理员密码(引擎: 离线测试引擎, 新密码: string): Promise<void> {
+  let 重设按钮 = 引擎.按角色('button', { name: '重设本机管理员密码', exact: true })
+  // 先等登录页就绪: 安装或切换版本后页面可能还在跳转到登录页, 跳转途中写 sessionStorage 会因执行环境销毁而失败
+  await 引擎.验证可见(重设按钮, { timeout: 20000 })
   await 设置prompt队列(引擎, [新密码, 新密码])
-  await 引擎.点击(引擎.按角色('button', { name: '重设本机管理员密码', exact: true }), { timeout: 10000 })
+  await 引擎.点击(重设按钮, { timeout: 10000 })
   await 引擎.验证可见(引擎.定位('lsby-login [role="alert"]:has-text("密码已重设")'), { timeout: 20000 })
 }
 
