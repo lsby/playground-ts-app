@@ -38,8 +38,16 @@ function 创建页对齐流(字节: Uint8Array<ArrayBuffer>): ReadableStream<Uin
 
 type 数据库核心 = Awaited<ReturnType<typeof initSQLiteCore>>
 
-async function 打开数据库核心(文件名: string, 附加选项?: Parameters<typeof withExistDB>[1]): Promise<数据库核心> {
-  let 选项 = await useIdbStorage(文件名, 附加选项)
+/**
+ * 打开槽数据库. 只读为 true 时用 SQLITE_OPEN_READONLY 打开连接 (文件必须已存在, 不会创建空库):
+ * 写入在 SQLite 层面被拒绝, 输入的 SQL 无法用 PRAGMA query_only 之类的语句关掉保护
+ */
+async function 打开数据库核心(
+  文件名: string,
+  附加选项?: Parameters<typeof withExistDB>[1],
+  只读: boolean = false,
+): Promise<数据库核心> {
+  let 选项 = await useIdbStorage(文件名, { ...附加选项, ...(只读 ? { readonly: true } : {}) })
   let 原始创建 = 选项.vfsFn
   let 文件系统: unknown
   try {
@@ -131,7 +139,7 @@ export type 槽摘要 = {
 
 /** 打开槽数据库读取摘要: 已应用的迁移名, 完整性检查. 没有迁移记录表时报错 (不是本框架管理的数据库) */
 export async function 读取槽摘要(文件名: string): Promise<槽摘要> {
-  let 核心 = await 打开数据库核心(文件名)
+  let 核心 = await 打开数据库核心(文件名, undefined, true)
   try {
     let 表 = await query(核心, `SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_prisma_migrations'`)
     if (表.length === 0) throw new Error('数据库中没有迁移记录表 _prisma_migrations')
@@ -158,7 +166,7 @@ export async function 读取槽摘要(文件名: string): Promise<槽摘要> {
 export type 单元格 = string | number | null
 export type 结果集 = { columns: string[]; rows: 单元格[][]; truncated: boolean }
 export type SQL执行选项 = {
-  // 只读: 连接设为 query_only, 任何写入都会报错
+  // 只读: 以只读方式打开数据库连接 (SQLITE_OPEN_READONLY), 另加 query_only 作为附加保护, 任何写入都会报错
   只读: boolean
   // 在一个事务里执行整个脚本, 任何一条失败整体回滚
   事务: boolean
@@ -180,7 +188,7 @@ function 规范单元格(值: unknown): 单元格 {
  * 连接与业务一致开启外键约束. 事务模式失败时回滚并抛出原始错误
  */
 export async function 执行SQL脚本(文件名: string, SQL: string, 选项: SQL执行选项): Promise<SQL执行结果> {
-  let 核心 = await 打开数据库核心(文件名)
+  let 核心 = await 打开数据库核心(文件名, undefined, 选项.只读)
   try {
     await run(核心, 'PRAGMA foreign_keys = ON')
     if (选项.只读 === true) await run(核心, 'PRAGMA query_only = ON')
@@ -235,7 +243,7 @@ export type 槽诊断 = {
 
 /** 诊断包用: 表结构, 迁移记录和完整性检查的原始结果. 数据库没有迁移记录表也不报错 */
 export async function 读取槽诊断(文件名: string): Promise<槽诊断> {
-  let 核心 = await 打开数据库核心(文件名)
+  let 核心 = await 打开数据库核心(文件名, undefined, true)
   try {
     let schema = z
       .array(z.object({ type: z.string(), name: z.string(), sql: z.string().nullable() }).strict())
