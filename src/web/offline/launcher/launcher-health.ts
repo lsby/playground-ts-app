@@ -116,11 +116,11 @@ export function 生成健康脚本(恢复页地址: string): string {
 }
 
 /**
- * 在 <head> 开头注入健康脚本; 压缩后的 HTML 会省略 <head>, 此时放在 <html> 标签之后.
+ * 在 <head> 开头注入健康脚本; 压缩后的 HTML 可能会同时省略 <head> 和 <html>, 此时依次回退到 <html> 或 <!DOCTYPE> 之后.
  * 若紧跟 <meta charset> 则放在其后, 保证字符集声明仍在文档前部
  */
 export function 注入健康脚本(html: string, 恢复页地址: string): string | undefined {
-  let 头部 = /<head(?:\s[^>]*)?>/iu.exec(html) ?? /<html(?:\s[^>]*)?>/iu.exec(html)
+  let 头部 = /<head(?:\s[^>]*)?>/iu.exec(html) ?? /<html(?:\s[^>]*)?>/iu.exec(html) ?? /<!doctype\s[^>]*>/iu.exec(html)
   if (头部 === null) return undefined
   let 插入位置 = 头部.index + 头部[0].length
   let 字符集 = /^\s*<meta\s+charset=[^>]*>/iu.exec(html.slice(插入位置))
