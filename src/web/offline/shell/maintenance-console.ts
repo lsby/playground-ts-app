@@ -1,6 +1,7 @@
 import { 项目标识 } from '../../../app/meta-info'
 import { 清除本机登录令牌存储 } from '../../global/manager/api-token-key'
 import { 创建元素 } from '../../global/tools/create-element'
+import { 模拟列出版本与槽 } from '../offline-dev-mock'
 import { 记录维护操作 } from '../offline-maintenance-log'
 import { 离线存储 } from '../offline-store'
 import { 执行提交后收尾, 是被其他页面挡住 } from '../offline-version-op'
@@ -23,6 +24,29 @@ function 取说明(错误: unknown): string {
 
 /** 显示进入前的警告. 返回: 用户放弃进入时调用. 退出维护台后恢复页会重新加载 */
 export function 显示维护台警告(宿主: HTMLElement, 作用域: string, 返回: () => void): void {
+  显示维护台警告界面(宿主, 返回, (提示, 重试按钮): void => {
+    提示.textContent = '正在让所有业务页面退出并获取独占权限...'
+    提示.style.color = 'var(--文字颜色)'
+    void 进入维护台(宿主, 作用域).catch((错误: unknown): void => {
+      提示.textContent = `无法进入维护台: ${取说明(错误)}`
+      提示.style.color = 'var(--错误前景)'
+      // 被其他标签页挡住时, 不用重新输入确认文字, 关掉其他标签页后直接重试
+      if (是被其他页面挡住(错误) === true) 重试按钮.style.display = ''
+    })
+  })
+}
+
+export function 显示开发维护台预览(宿主: HTMLElement, 返回: () => void): void {
+  显示维护台警告界面(宿主, 返回, (): void => {
+    运行开发维护台预览(宿主, 返回)
+  })
+}
+
+function 显示维护台警告界面(
+  宿主: HTMLElement,
+  返回: () => void,
+  确认进入: (提示: HTMLParagraphElement, 重试按钮: HTMLButtonElement) => void,
+): void {
   let 输入 = 创建元素('input', {
     type: 'text',
     placeholder: `输入 "${进入确认文字}"`,
@@ -38,14 +62,7 @@ export function 显示维护台警告(宿主: HTMLElement, 作用域: string, �
       提示.style.color = 'var(--错误前景)'
       return
     }
-    提示.textContent = '正在让所有业务页面退出并获取独占权限...'
-    提示.style.color = 'var(--文字颜色)'
-    void 进入维护台(宿主, 作用域).catch((错误: unknown): void => {
-      提示.textContent = `无法进入维护台: ${取说明(错误)}`
-      提示.style.color = 'var(--错误前景)'
-      // 被其他标签页挡住时, 不用重新输入确认文字, 关掉其他标签页后直接重试
-      if (是被其他页面挡住(错误) === true) 重试按钮.style.display = ''
-    })
+    确认进入(提示, 重试按钮)
   }
   宿主.replaceChildren(
     创建元素('div', {
@@ -60,17 +77,87 @@ export function 显示维护台警告(宿主: HTMLElement, 作用域: string, �
           textContent: '危险: 本地维护台',
           style: { color: 'var(--错误前景)', margin: '0 0 var(--间距-2)' },
         }),
-        创建段落('维护台可以直接读写本机的数据库和框架记录. 一个操作不当就可能让数据永久损坏, 或让应用无法启动.'),
-        创建段落(
-          '进入后所有打开的业务页面会被冻结, 直到你退出维护台. 第一次写入之前会自动保存快照, 但快照不能还原你对版本登记和升级日志的修改.',
-        ),
-        创建段落('不要照着陌生人 (聊天, 邮件, 网页) 给你的指示在这里操作. 开发者不会远程让你执行命令.'),
+        创建段落('维护台可直接修改本机数据，操作不当可能导致数据丢失或应用无法启动，请谨慎使用。'),
+        创建段落('进入后其他打开的本应用页面会暂停响应，退出后自动恢复；首次修改数据前会自动保存一份备份。'),
+        创建段落('请勿随意粘贴或执行来源不明的脚本与指令。'),
         创建元素('div', { children: [输入, 创建危险按钮('进入维护台', 进入), 创建次要按钮('取消', 返回)] }),
         提示,
         重试按钮,
       ],
     }),
   )
+}
+
+function 运行开发维护台预览(宿主: HTMLElement, 返回: () => void): void {
+  let 标签栏 = 创建元素('div', {
+    style: { display: 'flex', gap: 'var(--间距-2)', marginBottom: 'var(--间距-3)', flexWrap: 'wrap' },
+  })
+  let 面板区 = 创建元素('div')
+  let 模拟数据 = 模拟列出版本与槽()
+  let 模拟槽列表 = 模拟数据.槽.map((项) => 项.槽)
+  let 模拟登记列表 = 模拟数据.版本.map((项) => 项.登记)
+  let 无效操作错误 = (): never => {
+    throw new Error('本地预览模式下，维护台所有操作均无效（仅用于预览文案与界面）。')
+  }
+  let 上下文: 维护上下文 = {
+    是预览: true,
+    作用域: new URL('.', location.href).href,
+    存储: {
+      读当前指针: async () => 模拟数据.当前指针,
+      读升级日志: async () => undefined,
+      读全部版本登记: async () => 模拟登记列表,
+      读全部数据库槽: async () => 模拟槽列表,
+      读数据库槽: async (id) => 模拟槽列表.find((槽) => 槽.id === id),
+      读最近运行日志: async () => [{ at: Date.now(), level: 'info', source: '页面', message: '开发预览示例运行日志' }],
+      读最近维护日志: async () => [
+        {
+          id: 'dev-mock-maint',
+          at: Date.now(),
+          operation: '进入维护台',
+          detail: '开发预览示例维护日志',
+          success: true,
+        },
+      ],
+      提交事务: async () => 无效操作错误(),
+    },
+    客户端: { 执行SQL: async () => 无效操作错误() },
+    确保快照: async () => 无效操作错误(),
+    标记有写入: () => undefined,
+    记录: async () => undefined,
+  }
+  let 切换面板 = async (名称: 面板名): Promise<void> => {
+    标签栏.replaceChildren(
+      ...面板名称.map((项) =>
+        项 === 名称 ? 创建按钮(项, () => undefined) : 创建次要按钮(项, () => void 切换面板(项)),
+      ),
+    )
+    面板区.replaceChildren(创建段落('加载中...', true))
+    switch (名称) {
+      case 'SQL':
+        面板区.replaceChildren(await 创建SQL面板(上下文))
+        return
+      case '记录':
+        面板区.replaceChildren(await 创建记录面板(上下文))
+        return
+      case '缓存':
+        面板区.replaceChildren(await 创建缓存面板(上下文))
+        return
+      case '日志':
+        面板区.replaceChildren(await 创建日志面板(上下文))
+        return
+      case '高级模式':
+        面板区.replaceChildren(创建高级面板(上下文))
+        return
+    }
+  }
+  宿主.replaceChildren(
+    创建元素('h2', { textContent: '本地维护台', style: { color: 'var(--错误前景)', margin: '0 0 var(--间距-2)' } }),
+    创建段落('本地预览模式：当前展示真实维护台界面与表单，但所有执行与保存操作均无效。'),
+    创建元素('div', { style: { marginBottom: 'var(--间距-3)' }, children: [创建按钮('退出维护台', 返回)] }),
+    标签栏,
+    面板区,
+  )
+  void 切换面板('SQL')
 }
 
 async function 进入维护台(宿主: HTMLElement, 作用域: string): Promise<void> {

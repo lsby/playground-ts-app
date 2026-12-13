@@ -98,7 +98,9 @@ export let 校验查询参数名 = 'offline-verify'
 export let 校验释放锁名 = (日志id: string): string => `${项目标识}-offline-verify-hold-${日志id}`
 // 业务页面发起升级时写入 sessionStorage, 升级页读取一次后删除, 防止别人构造链接直接触发升级
 export let 升级意图存储键 = `${项目标识}-offline-upgrade-intent`
-export let 升级意图模式 = z.object({ to: 版本号模式, empty: z.boolean(), at: z.number().int() }).strict()
+export let 升级意图模式 = z
+  .object({ to: 版本号模式, empty: z.boolean(), at: z.number().int(), returnTo: z.string().min(1).optional() })
+  .strict()
 export type 升级意图 = z.infer<typeof 升级意图模式>
 
 // 回退意图: 业务页面发起回退时写入 sessionStorage, 恢复页读取一次后删除, 防止别人构造链接直接触发回退

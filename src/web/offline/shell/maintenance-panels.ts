@@ -21,10 +21,23 @@ import { 创建危险按钮, 创建按钮, 创建次要按钮, 创建段落, 创
 // 维护台的各个功能面板. 所有面板只通过 维护上下文 访问存储和外壳 SQLite Worker.
 // 任何写入之前都先调用 确保快照 (一个维护会话里只在第一次写入前复制一次当前槽)
 
+export type 维护存储接口 = Pick<
+  离线存储,
+  | '读当前指针'
+  | '读升级日志'
+  | '读全部版本登记'
+  | '读全部数据库槽'
+  | '读数据库槽'
+  | '读最近运行日志'
+  | '读最近维护日志'
+  | '提交事务'
+>
+
 export type 维护上下文 = {
-  存储: 离线存储
-  客户端: 外壳SQLite客户端
+  存储: 维护存储接口
+  客户端: Pick<外壳SQLite客户端, '执行SQL'>
   作用域: string
+  是预览?: true
   确保快照: () => Promise<void>
   标记有写入: () => void
   记录: (操作: string, 细节: string, 成功: boolean) => Promise<void>
@@ -166,7 +179,7 @@ type 记录项 = {
   删除操作: 事务操作[] | undefined
 }
 
-async function 收集记录项(存储: 离线存储): Promise<记录项[]> {
+async function 收集记录项(存储: 维护存储接口): Promise<记录项[]> {
   let [指针, 升级日志, 登记列表, 槽列表] = await Promise.all([
     存储.读当前指针(),
     存储.读升级日志(),
@@ -329,6 +342,10 @@ export async function 创建缓存面板(上下文: 维护上下文): Promise<HT
   })
   let 结果区 = 创建结果区()
   let 核对 = async (): Promise<void> => {
+    if (上下文.是预览 === true) {
+      显示文字(结果区, '本地预览模式下，此操作无效（仅用于预览文案与界面）。', true)
+      return
+    }
     let 登记 = 登记列表.find((项) => 项.version === 选择.value)
     if (登记 === undefined) {
       显示文字(结果区, '没有已登记的版本', true)
@@ -380,15 +397,8 @@ export async function 创建日志面板(上下文: 维护上下文): Promise<HT
   })
 }
 
-let 高级模式确认文字 = '运行任意脚本'
-
 /** 高级模式: 在独立 Worker 里运行任意 JS, 能力与补丁的 js 类型相同 (对当前槽执行 SQL, 读取版本记录) */
 export function 创建高级面板(上下文: 维护上下文): HTMLElement {
-  let 确认输入 = 创建元素('input', {
-    type: 'text',
-    placeholder: `输入 "${高级模式确认文字}" 解锁`,
-    style: { ...文本框样式, width: 'auto' },
-  })
   let 代码输入 = 创建元素('textarea', {
     rows: 12,
     spellcheck: false,
@@ -397,8 +407,8 @@ export function 创建高级面板(上下文: 维护上下文): HTMLElement {
   })
   let 结果区 = 创建结果区()
   let 运行 = async (): Promise<void> => {
-    if (确认输入.value !== 高级模式确认文字) {
-      显示文字(结果区, `请先输入 "${高级模式确认文字}" 解锁高级模式`, true)
+    if (上下文.是预览 === true) {
+      显示文字(结果区, '本地预览模式下，此操作无效（仅用于预览文案与界面）。', true)
       return
     }
     let 代码 = 代码输入.value
@@ -433,7 +443,6 @@ export function 创建高级面板(上下文: 维护上下文): HTMLElement {
         '高级模式: 在独立 Worker 里运行任意 JS. 脚本可用 执行SQL(sql) (对当前槽, 返回结果集数组) 和 读取版本记录(), 返回值会显示出来. 脚本不受签名保护, 只运行你自己信任的内容.',
         true,
       ),
-      创建元素('div', { children: 确认输入, style: { marginBottom: 'var(--间距-2)' } }),
       代码输入,
       创建元素('div', { children: 创建危险按钮('运行脚本', () => void 运行()), style: { marginTop: 'var(--间距-2)' } }),
       结果区,

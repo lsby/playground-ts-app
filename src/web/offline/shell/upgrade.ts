@@ -27,8 +27,18 @@ let 阶段说明: Record<升级阶段 | '检查中', string> = {
   已提交: '升级完成, 正在跳转...',
 }
 
+let 返回路径: string | undefined
+
 function 回到应用(): void {
-  location.replace(new URL('.', location.href).href)
+  let 根 = new URL('.', location.href).href
+  if (返回路径 !== undefined) {
+    let 目标 = new URL(返回路径, 根)
+    if (目标.origin === location.origin && 目标.href.startsWith(根)) {
+      location.replace(目标.href)
+      return
+    }
+  }
+  location.replace(根)
 }
 
 function 显示状态(文字: string, 出错: boolean): void {
@@ -45,11 +55,20 @@ function 读取意图(): 升级参数 | undefined {
   if (解析.success === false || Date.now() - 解析.data.at > 5 * 60 * 1000) return undefined
   let 参数 = new URLSearchParams(location.search)
   if (参数.get('to') !== 解析.data.to || 参数.get('empty') !== (解析.data.empty ? '1' : '0')) return undefined
+  返回路径 = 解析.data.returnTo
   return { 目标版本: 解析.data.to, 空数据库: 解析.data.empty }
 }
 
 function 重新发起(参数: 升级参数): void {
-  sessionStorage.setItem(升级意图存储键, JSON.stringify({ to: 参数.目标版本, empty: 参数.空数据库, at: Date.now() }))
+  sessionStorage.setItem(
+    升级意图存储键,
+    JSON.stringify({
+      to: 参数.目标版本,
+      empty: 参数.空数据库,
+      at: Date.now(),
+      ...(返回路径 !== undefined ? { returnTo: 返回路径 } : {}),
+    }),
+  )
   let 地址 = new URL(location.href)
   地址.searchParams.set('to', 参数.目标版本)
   地址.searchParams.set('empty', 参数.空数据库 ? '1' : '0')

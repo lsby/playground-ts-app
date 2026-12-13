@@ -64,6 +64,17 @@ let 存储 = new 离线存储(项目标识)
 let 已报告启动成功 = false
 let 运行锁协调已启动 = false
 
+type 开发模拟模块 = typeof import('../../offline/offline-dev-mock')
+let 开发模拟缓存: Promise<开发模拟模块 | undefined> | undefined
+
+function 获取开发模拟器(): Promise<开发模拟模块 | undefined> {
+  if (process.env['NODE_ENV'] === 'development' && process.env['BUILD_TARGET'] === 'pure-frontend') {
+    开发模拟缓存 ??= import('../../offline/offline-dev-mock')
+    return 开发模拟缓存
+  }
+  return Promise.resolve(undefined)
+}
+
 /** 页面是否被启动器控制. 普通 Web 与开发模式下恒为 false */
 function 获得启动器(): ServiceWorker | undefined {
   if ('serviceWorker' in navigator === false) return undefined
@@ -108,12 +119,23 @@ async function 读取已登记版本(): Promise<版本号[]> {
   return 列表.sort(比较版本号)
 }
 
+function 提取升级返回路径(作用域: string): string | undefined {
+  if (location.href.startsWith(作用域) === false) return undefined
+  let 相对路径 = location.href.slice(作用域.length)
+  if (相对路径.startsWith('v/') === false) return undefined
+  return 相对路径
+}
+
 export let 离线管理器 = {
   /** 监听离线事件 (版本已切换, 升级阶段变化, 升级已取消), 返回取消监听的函数 */
   监听: 监听离线事件,
 
   async 查询状态(): Promise<离线状态> {
-    if (获得启动器() === undefined) return { 启用: false }
+    if (获得启动器() === undefined) {
+      let 模拟 = await 获取开发模拟器()
+      if (模拟 !== undefined && 模拟.是开发模拟已启用() === true) return 模拟.模拟查询状态()
+      return { 启用: false }
+    }
     确保运行锁协调()
     let [指针, 已登记版本] = await Promise.all([存储.读当前指针(), 读取已登记版本()])
     if (指针 === undefined) return { 启用: true, 已安装: false, 已登记版本 }
@@ -150,7 +172,11 @@ export let 离线管理器 = {
 
   /** 拉取并验签 versions.json, 只用于提示, 不下载 */
   async 检查更新(): Promise<更新检查结果 | undefined> {
-    if (获得启动器() === undefined) return undefined
+    if (获得启动器() === undefined) {
+      let 模拟 = await 获取开发模拟器()
+      if (模拟 !== undefined && 模拟.是开发模拟已启用() === true) return 模拟.模拟检查更新()
+      return undefined
+    }
     let 根 = (await navigator.serviceWorker.ready).scope
     let 版本列表 = await 拉取已签名JSON(
       `${根}${版本列表文件名}`,
@@ -169,7 +195,11 @@ export let 离线管理器 = {
   },
 
   async 查询存储占用(): Promise<存储占用 | undefined> {
-    if (获得启动器() === undefined) return undefined
+    if (获得启动器() === undefined) {
+      let 模拟 = await 获取开发模拟器()
+      if (模拟 !== undefined && 模拟.是开发模拟已启用() === true) return 模拟.模拟查询存储占用()
+      return undefined
+    }
     let 估算 = await navigator.storage.estimate()
     if (估算.usage === undefined || 估算.quota === undefined) throw new Error('浏览器无法估算存储占用')
     return { 已用字节: 估算.usage, 配额字节: 估算.quota, 已持久化: await navigator.storage.persisted() }
@@ -187,14 +217,27 @@ export let 离线管理器 = {
    * 业务应先让用户确认. 没有新版本时抛出错误
    */
   async 升级(选项: { 空数据库: boolean }): Promise<void> {
+    if (获得启动器() === undefined) {
+      let 模拟 = await 获取开发模拟器()
+      if (模拟 !== undefined && 模拟.是开发模拟已启用() === true) {
+        模拟.模拟升级()
+        return
+      }
+    }
     let 检查结果 = await 离线管理器.检查更新()
     if (检查结果 === undefined) throw new Error('当前页面未被离线启动器控制, 无法升级')
     if (检查结果.有新版本 === false) throw new Error('没有可升级的新版本')
     let 作用域 = (await navigator.serviceWorker.ready).scope
+    let 返回路径 = 提取升级返回路径(作用域)
     // 升级页只接受这里写入的一次性意图, 别人构造的链接不能直接触发升级
     sessionStorage.setItem(
       升级意图存储键,
-      JSON.stringify({ to: 检查结果.最新版本, empty: 选项.空数据库, at: Date.now() }),
+      JSON.stringify({
+        to: 检查结果.最新版本,
+        empty: 选项.空数据库,
+        at: Date.now(),
+        ...(返回路径 !== undefined ? { returnTo: 返回路径 } : {}),
+      }),
     )
     let 地址 = new URL(升级页文件名, 作用域)
     地址.searchParams.set('to', 检查结果.最新版本)
@@ -204,7 +247,11 @@ export let 离线管理器 = {
 
   /** 列出所有版本 (大小, 是否当前, 绑定的槽) 和数据库槽 (大小, 绑定版本, 用途, 是否当前) */
   async 列出版本与槽(): Promise<版本与槽列表> {
-    if (获得启动器() === undefined) throw new Error('当前页面未被离线启动器控制')
+    if (获得启动器() === undefined) {
+      let 模拟 = await 获取开发模拟器()
+      if (模拟 !== undefined && 模拟.是开发模拟已启用() === true) return 模拟.模拟列出版本与槽()
+      throw new Error('当前页面未被离线启动器控制')
+    }
     return await 列出版本与槽(存储)
   },
 
@@ -233,7 +280,11 @@ export let 离线管理器 = {
 
   /** 一键清理: 删除所有非当前的版本和槽 (含升级失败后保留的从未使用的版本). 业务必须先二次确认 */
   async 一键清理(): Promise<清理结果> {
-    if (获得启动器() === undefined) throw new Error('当前页面未被离线启动器控制')
+    if (获得启动器() === undefined) {
+      let 模拟 = await 获取开发模拟器()
+      if (模拟 !== undefined && 模拟.是开发模拟已启用() === true) return 模拟.模拟一键清理()
+      throw new Error('当前页面未被离线启动器控制')
+    }
     return await 在版本操作锁内(async () => {
       let 计划 = 规划一键清理(await 列出版本与槽(存储))
       await 执行删除(存储, 计划)
@@ -259,7 +310,14 @@ export let 离线管理器 = {
 
   /** 打开恢复页 (回退, 导出备份, 导入备份, 清理空间都可在其中操作). 地址参数不会触发任何操作 */
   async 打开恢复页(): Promise<void> {
-    if (获得启动器() === undefined) throw new Error('当前页面未被离线启动器控制')
+    if (获得启动器() === undefined) {
+      let 模拟 = await 获取开发模拟器()
+      if (模拟 !== undefined && 模拟.是开发模拟已启用() === true) {
+        await 模拟.模拟打开恢复页(存储, new URL('.', location.href).href)
+        return
+      }
+      throw new Error('当前页面未被离线启动器控制')
+    }
     location.assign(new URL(恢复页文件名, (await navigator.serviceWorker.ready).scope))
   },
 
