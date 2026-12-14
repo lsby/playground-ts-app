@@ -137,6 +137,19 @@ export type 槽摘要 = {
   完整性问题: string | undefined
 }
 
+/** 检查数据库文件是否已存在于 IndexedDB (以只读方式探测, 不会创建空库; 非 "不存在" 类错误直接抛出) */
+export async function 检查数据库文件存在(文件名: string): Promise<boolean> {
+  try {
+    let 核心 = await 打开数据库核心(文件名, undefined, true)
+    await close(核心)
+    return true
+  } catch (错误) {
+    let 消息 = 错误 instanceof Error ? 错误.message : String(错误)
+    if (/cantopen|enoent|not exist|not found|no such file/iu.test(消息) === true) return false
+    throw 错误
+  }
+}
+
 /** 打开槽数据库读取摘要: 已应用的迁移名, 完整性检查. 没有迁移记录表时报错 (不是本框架管理的数据库) */
 export async function 读取槽摘要(文件名: string): Promise<槽摘要> {
   let 核心 = await 打开数据库核心(文件名, undefined, true)

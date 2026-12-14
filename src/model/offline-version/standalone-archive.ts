@@ -1,5 +1,23 @@
+import { z } from 'zod'
+
 export let 独立归档魔数 = 'LSBYSA01'
 export let 独立数据库路径 = '/__standalone_db__.bin'
+export let 独立元数据路径 = '/__standalone_meta__.json'
+
+export type 独立程序平台 = 'win-x64' | 'linux-x64' | 'macos-arm64'
+
+export type 独立平台选项 = { 平台: 独立程序平台; 名称: string; 壳文件名: string; 输出扩展名: string }
+
+export let 独立平台列表: 独立平台选项[] = [
+  { 平台: 'win-x64', 名称: 'Windows (x64)', 壳文件名: 'standalone-server-win-x64.exe', 输出扩展名: '.exe' },
+  { 平台: 'linux-x64', 名称: 'Linux (x64)', 壳文件名: 'standalone-server-linux-x64', 输出扩展名: '' },
+  { 平台: 'macos-arm64', 名称: 'macOS (Apple Silicon)', 壳文件名: 'standalone-server-macos-arm64', 输出扩展名: '' },
+]
+
+export let 独立元数据模式 = z
+  .object({ schemaVersion: z.literal(1), instanceId: z.string().min(1), hasDatabase: z.boolean() })
+  .strict()
+export type 独立元数据 = z.infer<typeof 独立元数据模式>
 
 export type 独立归档条目 = { path: string; contentType: string; isGzip: boolean; bytes: Uint8Array }
 
@@ -36,12 +54,13 @@ export function 构造跳转首页HTML(目标路径: string): string {
  * 构造 LSBYSA01 自包含独立运行归档:
  * [空壳二进制] + [4B索引长度] + [索引文本] + [各条目字节] + [8B归档起始偏移] + [8B魔数]
  */
-export function 构造独立归档字节(空壳二进制: Uint8Array, 条目列表: 独立归档条目[]): Uint8Array {
+export function 构造独立归档字节(空壳二进制: Uint8Array, 条目列表: 独立归档条目[]): Uint8Array<ArrayBuffer> {
   let 编码器 = new TextEncoder()
   let 魔数字节 = 编码器.encode(独立归档魔数)
 
   let 索引文本字节 = new Uint8Array(0)
   let 数据区起点 = 4
+  let 已收敛 = false
   // 偏移量字符串位数变化最多引起 1~2 轮长度微调, 最多迭代 5 次收敛
   for (let 轮次 = 0; 轮次 < 5; 轮次++) {
     let 行列表: string[] = []
@@ -55,8 +74,14 @@ export function 构造独立归档字节(空壳二进制: Uint8Array, 条目列�
     let 新索引字节 = 编码器.encode(`${行列表.join('\n')}\n`)
     let 新起点 = 4 + 新索引字节.byteLength
     索引文本字节 = 新索引字节
-    if (新起点 === 数据区起点) break
+    if (新起点 === 数据区起点) {
+      已收敛 = true
+      break
+    }
     数据区起点 = 新起点
+  }
+  if (已收敛 === false) {
+    throw new Error('构造独立归档索引偏移未能收敛')
   }
 
   let 数据总长 = 0

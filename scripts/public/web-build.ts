@@ -20,6 +20,7 @@ import {
   读取离线配置,
   验证离线产物,
 } from './offline/build-offline'
+import { 独立壳输出文件列表, 确保独立运行壳已编译 } from './offline/build-standalone-shells'
 import { 存档离线安装包 } from './offline/package-core'
 import { 写入发布信息, 创建发布信息, 发布信息文件名, 发布信息模式 } from './release-info'
 import { 公共路径模式, 网站发布错误, 网站项目根目录, 读取网站配置, type 网站配置 } from './web-config'
@@ -73,6 +74,8 @@ export async function 构建网站(公共路径: string, 产物目录: string): 
 }
 
 async function 构建离线网站(公共路径: string, 产物目录: string, 配置: 网站配置): Promise<void> {
+  // 仅在启用离线 PWA 机制 (ENABLE_OFFLINE === true) 时本地编译并打包独立运行壳; 提前校验并构建以便缺 Zig 时尽早报错
+  确保独立运行壳已编译()
   let 离线配置 = 读取离线配置(配置)
   let 版本 = 读取包版本号()
   let 初始数据库文件名 = 计算初始数据库文件名()
@@ -114,6 +117,8 @@ async function 构建离线网站(公共路径: string, 产物目录: string, �
     版本,
     gitCommit: 发布信息.gitCommit,
     配置: 离线配置,
+    要求独立壳: true,
+    独立壳文件列表: 独立壳输出文件列表,
   })
   写入发布信息(离线暂存目录, 发布信息)
   fs.writeFileSync(

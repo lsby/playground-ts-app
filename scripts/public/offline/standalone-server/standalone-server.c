@@ -32,8 +32,10 @@ typedef SOCKET sock_t;
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <signal.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -44,6 +46,8 @@ typedef int sock_t;
 #endif
 
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -66,12 +70,77 @@ typedef struct {
     int enabled;
     char exe_path[MAX_PATH_BUF];
     uint64_t archive_base;
+    uint64_t archive_end;
     ArchiveEntry* entries;
     size_t entry_count;
 } EmbeddedArchive;
 
 static EmbeddedArchive g_archive = {0};
 static char g_root_dir[MAX_PATH_BUF] = {0};
+static uint16_t g_bound_port = 0;
+
+static FILE* open_file_utf8(const char* utf8_path, const char* mode) {
+#ifdef _WIN32
+    int wpath_len = MultiByteToWideChar(CP_UTF8, 0, utf8_path, -1, NULL, 0);
+    int wmode_len = MultiByteToWideChar(CP_UTF8, 0, mode, -1, NULL, 0);
+    if (wpath_len <= 0 || wmode_len <= 0) return NULL;
+    wchar_t* wpath = (wchar_t*)malloc((size_t)wpath_len * sizeof(wchar_t));
+    wchar_t* wmode = (wchar_t*)malloc((size_t)wmode_len * sizeof(wchar_t));
+    if (!wpath || !wmode) {
+        free(wpath);
+        free(wmode);
+        return NULL;
+    }
+    MultiByteToWideChar(CP_UTF8, 0, utf8_path, -1, wpath, wpath_len);
+    MultiByteToWideChar(CP_UTF8, 0, mode, -1, wmode, wmode_len);
+    FILE* f = _wfopen(wpath, wmode);
+    free(wpath);
+    free(wmode);
+    return f;
+#else
+    return fopen(utf8_path, mode);
+#endif
+}
+
+static int parse_u64_strict(const char* s, uint64_t* out) {
+    if (!s || *s < '0' || *s > '9') return 0;
+    errno = 0;
+    char* end = NULL;
+    unsigned long long val = strtoull(s, &end, 10);
+    if (errno == ERANGE || end == s || *end != '\0') return 0;
+    *out = (uint64_t)val;
+    return 1;
+}
+
+static void free_archive_entries(void) {
+    if (g_archive.entries) {
+        for (size_t i = 0; i < g_archive.entry_count; i++) {
+            free(g_archive.entries[i].path);
+            free(g_archive.entries[i].content_type);
+        }
+        free(g_archive.entries);
+        g_archive.entries = NULL;
+    }
+    g_archive.entry_count = 0;
+}
+
+static int is_regular_file_utf8(const char* utf8_path) {
+#ifdef _WIN32
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, utf8_path, -1, NULL, 0);
+    if (wlen <= 0) return 0;
+    wchar_t* wpath = (wchar_t*)malloc((size_t)wlen * sizeof(wchar_t));
+    if (!wpath) return 0;
+    MultiByteToWideChar(CP_UTF8, 0, utf8_path, -1, wpath, wlen);
+    DWORD attr = GetFileAttributesW(wpath);
+    free(wpath);
+    if (attr == INVALID_FILE_ATTRIBUTES) return 0;
+    return (attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
+#else
+    struct stat st;
+    if (stat(utf8_path, &st) != 0) return 0;
+    return S_ISREG(st.st_mode);
+#endif
+}
 
 static uint32_t read_u32_le(const uint8_t* p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -103,8 +172,13 @@ static uint64_t file_tell64(FILE* f) {
 
 static int get_executable_path(char* out, size_t cap) {
 #ifdef _WIN32
-    DWORD len = GetModuleFileNameA(NULL, out, (DWORD)cap);
-    return (len > 0 && len < cap) ? 1 : 0;
+    wchar_t wbuf[MAX_PATH_BUF];
+    DWORD wlen = GetModuleFileNameW(NULL, wbuf, MAX_PATH_BUF);
+    if (wlen == 0 || wlen >= MAX_PATH_BUF) return 0;
+    int ulen = WideCharToMultiByte(CP_UTF8, 0, wbuf, (int)wlen, out, (int)cap - 1, NULL, NULL);
+    if (ulen <= 0 || (size_t)ulen >= cap) return 0;
+    out[ulen] = '\0';
+    return 1;
 #elif defined(__APPLE__)
     uint32_t size = (uint32_t)cap;
     return _NSGetExecutablePath(out, &size) == 0 ? 1 : 0;
@@ -137,16 +211,22 @@ static char* dup_str(const char* s) {
 }
 
 static int load_embedded_archive(void) {
-    if (!get_executable_path(g_archive.exe_path, sizeof(g_archive.exe_path))) return 0;
-    FILE* f = fopen(g_archive.exe_path, "rb");
-    if (!f) return 0;
+    if (!get_executable_path(g_archive.exe_path, sizeof(g_archive.exe_path))) {
+        fprintf(stderr, "Failed to resolve executable path\n");
+        return -1;
+    }
+    FILE* f = open_file_utf8(g_archive.exe_path, "rb");
+    if (!f) {
+        fprintf(stderr, "Failed to open executable file: %s\n", g_archive.exe_path);
+        return -1;
+    }
 
     if (file_seek64(f, 0, SEEK_END) != 0) {
         fclose(f);
-        return 0;
+        return -1;
     }
     uint64_t file_size = file_tell64(f);
-    if (file_size < 16) {
+    if (file_size < 20) {
         fclose(f);
         return 0;
     }
@@ -154,7 +234,7 @@ static int load_embedded_archive(void) {
     uint8_t footer[16];
     if (file_seek64(f, file_size - 16, SEEK_SET) != 0 || fread(footer, 1, 16, f) != 16) {
         fclose(f);
-        return 0;
+        return -1;
     }
     if (memcmp(footer + 8, MAGIC_STR, MAGIC_LEN) != 0) {
         fclose(f);
@@ -162,39 +242,48 @@ static int load_embedded_archive(void) {
     }
 
     uint64_t base = read_u64_le(footer);
-    if (base + 4 > file_size - 16) {
+    if (base > file_size - 20) {
+        fprintf(stderr, "Corrupted embedded archive header offset\n");
         fclose(f);
-        return 0;
+        return -1;
     }
 
     uint8_t len_buf[4];
     if (file_seek64(f, base, SEEK_SET) != 0 || fread(len_buf, 1, 4, f) != 4) {
+        fprintf(stderr, "Failed to read embedded archive index length\n");
         fclose(f);
-        return 0;
+        return -1;
     }
     uint32_t index_len = read_u32_le(len_buf);
-    if (index_len == 0 || base + 4 + index_len > file_size - 16) {
+    if (index_len == 0 || (uint64_t)index_len > file_size - 20 - base) {
+        fprintf(stderr, "Corrupted embedded archive index length\n");
         fclose(f);
-        return 0;
+        return -1;
     }
 
     char* index_buf = (char*)malloc((size_t)index_len + 1);
     if (!index_buf) {
         fclose(f);
-        return 0;
+        return -1;
     }
     if (fread(index_buf, 1, index_len, f) != index_len) {
         free(index_buf);
         fclose(f);
-        return 0;
+        return -1;
     }
     index_buf[index_len] = '\0';
     fclose(f);
 
     size_t cap = 64;
     g_archive.entries = (ArchiveEntry*)calloc(cap, sizeof(ArchiveEntry));
+    if (!g_archive.entries) {
+        free(index_buf);
+        return -1;
+    }
     g_archive.entry_count = 0;
     g_archive.archive_base = base;
+    g_archive.archive_end = file_size - 16;
+    uint64_t archive_total_size = g_archive.archive_end - g_archive.archive_base;
 
     char* line = index_buf;
     while (line && *line) {
@@ -212,23 +301,56 @@ static int load_embedded_archive(void) {
         char* t2 = t1 ? strchr(t1 + 1, '\t') : NULL;
         char* t3 = t2 ? strchr(t2 + 1, '\t') : NULL;
         char* t4 = t3 ? strchr(t3 + 1, '\t') : NULL;
-        if (t1 && t2 && t3 && t4) {
-            *t1 = '\0';
-            *t2 = '\0';
-            *t3 = '\0';
-            *t4 = '\0';
-
-            if (g_archive.entry_count >= cap) {
-                cap *= 2;
-                g_archive.entries = (ArchiveEntry*)realloc(g_archive.entries, cap * sizeof(ArchiveEntry));
-            }
-            ArchiveEntry* e = &g_archive.entries[g_archive.entry_count++];
-            e->path = dup_str(line);
-            e->content_type = dup_str(t1 + 1);
-            e->is_gzip = atoi(t2 + 1);
-            e->offset = strtoull(t3 + 1, NULL, 10);
-            e->size = strtoull(t4 + 1, NULL, 10);
+        if (!t1 || !t2 || !t3 || !t4) {
+            free_archive_entries();
+            free(index_buf);
+            return -1;
         }
+        *t1 = '\0';
+        *t2 = '\0';
+        *t3 = '\0';
+        *t4 = '\0';
+
+        uint64_t entry_offset = 0;
+        uint64_t entry_size = 0;
+        if (!parse_u64_strict(t3 + 1, &entry_offset) || !parse_u64_strict(t4 + 1, &entry_size) ||
+            entry_offset > archive_total_size || entry_size > archive_total_size - entry_offset) {
+            free_archive_entries();
+            free(index_buf);
+            return -1;
+        }
+
+        if (g_archive.entry_count >= cap) {
+            if (cap > SIZE_MAX / 2 / sizeof(ArchiveEntry)) {
+                free_archive_entries();
+                free(index_buf);
+                return -1;
+            }
+            size_t new_cap = cap * 2;
+            ArchiveEntry* grown = (ArchiveEntry*)realloc(g_archive.entries, new_cap * sizeof(ArchiveEntry));
+            if (!grown) {
+                free_archive_entries();
+                free(index_buf);
+                return -1;
+            }
+            g_archive.entries = grown;
+            cap = new_cap;
+        }
+        char* ep = dup_str(line);
+        char* ct = dup_str(t1 + 1);
+        if (!ep || !ct) {
+            free(ep);
+            free(ct);
+            free_archive_entries();
+            free(index_buf);
+            return -1;
+        }
+        ArchiveEntry* e = &g_archive.entries[g_archive.entry_count++];
+        e->path = ep;
+        e->content_type = ct;
+        e->is_gzip = atoi(t2 + 1);
+        e->offset = entry_offset;
+        e->size = entry_size;
         line = next;
     }
 
@@ -285,10 +407,13 @@ static int has_parcel_hash(const char* path) {
 
 static int url_decode(const char* src, char* dst, size_t cap) {
     size_t di = 0;
-    for (size_t si = 0; src[si] && di + 1 < cap; si++) {
+    for (size_t si = 0; src[si]; si++) {
+        if (di + 1 >= cap) return 0;
         if (src[si] == '%' && isxdigit((unsigned char)src[si + 1]) && isxdigit((unsigned char)src[si + 2])) {
             char hex[3] = {src[si + 1], src[si + 2], '\0'};
-            dst[di++] = (char)strtol(hex, NULL, 16);
+            long ch = strtol(hex, NULL, 16);
+            if (ch == 0) return 0;
+            dst[di++] = (char)ch;
             si += 2;
         } else {
             dst[di++] = src[si];
@@ -301,24 +426,27 @@ static int url_decode(const char* src, char* dst, size_t cap) {
 static int sanitize_url_path(const char* raw_url, char* out_path, size_t cap) {
     char clean[MAX_PATH_BUF];
     size_t len = 0;
-    while (raw_url[len] && raw_url[len] != '?' && raw_url[len] != '#' && len + 1 < sizeof(clean)) {
+    while (raw_url[len] && raw_url[len] != '?' && raw_url[len] != '#') {
+        if (len + 1 >= sizeof(clean)) return 0;
         clean[len] = raw_url[len];
         len++;
     }
     clean[len] = '\0';
 
     char decoded[MAX_PATH_BUF];
-    url_decode(clean, decoded, sizeof(decoded));
+    if (!url_decode(clean, decoded, sizeof(decoded))) return 0;
 
     if (decoded[0] != '/') return 0;
     if (strstr(decoded, "..") != NULL || strchr(decoded, '\\') != NULL) return 0;
 
     size_t dlen = strlen(decoded);
+    int n = 0;
     if (dlen > 0 && decoded[dlen - 1] == '/') {
-        snprintf(out_path, cap, "%sindex.html", decoded);
+        n = snprintf(out_path, cap, "%sindex.html", decoded);
     } else {
-        snprintf(out_path, cap, "%s", decoded);
+        n = snprintf(out_path, cap, "%s", decoded);
     }
+    if (n < 0 || (size_t)n >= cap) return 0;
     return 1;
 }
 
@@ -341,18 +469,98 @@ static void send_error(sock_t sock, int code, const char* status, const char* ms
                         "Content-Length: %d\r\n"
                         "Connection: close\r\n\r\n",
                         code, status, body_len);
+    if (hlen < 0 || (size_t)hlen >= sizeof(header)) return;
     send_all(sock, header, (size_t)hlen);
     send_all(sock, msg, (size_t)body_len);
 }
 
+static int ascii_strncasecmp(const char* a, const char* b, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        unsigned char ca = (unsigned char)a[i];
+        unsigned char cb = (unsigned char)b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb - 'A' + 'a');
+        if (ca != cb) return (int)ca - (int)cb;
+        if (ca == '\0') return 0;
+    }
+    return 0;
+}
+
+static int validate_host_header(const char* req) {
+    const char* p = strstr(req, "\r\n");
+    if (!p) return 0;
+    p += 2;
+    int host_valid = 0;
+    while (*p && !(p[0] == '\r' && p[1] == '\n')) {
+        const char* line_end = strstr(p, "\r\n");
+        if (!line_end) line_end = p + strlen(p);
+        if ((size_t)(line_end - p) >= 5 && ascii_strncasecmp(p, "Host:", 5) == 0) {
+            if (host_valid) return 0;
+            const char* val = p + 5;
+            while (val < line_end && (*val == ' ' || *val == '\t')) val++;
+            const char* val_end = line_end;
+            while (val_end > val && (val_end[-1] == ' ' || val_end[-1] == '\t')) val_end--;
+            size_t vlen = (size_t)(val_end - val);
+
+            char expected_ip[64];
+            char expected_lh[64];
+            snprintf(expected_ip, sizeof(expected_ip), "127.0.0.1:%u", (unsigned)g_bound_port);
+            snprintf(expected_lh, sizeof(expected_lh), "localhost:%u", (unsigned)g_bound_port);
+            int ok = (vlen == strlen(expected_ip) && ascii_strncasecmp(val, expected_ip, vlen) == 0) ||
+                     (vlen == strlen(expected_lh) && ascii_strncasecmp(val, expected_lh, vlen) == 0);
+            if (!ok && g_bound_port == 80) {
+                ok = (vlen == 9 && ascii_strncasecmp(val, "127.0.0.1", 9) == 0) ||
+                     (vlen == 9 && ascii_strncasecmp(val, "localhost", 9) == 0);
+            }
+            if (!ok) return 0;
+            host_valid = 1;
+        }
+        p = (*line_end) ? (line_end + 2) : line_end;
+    }
+    return host_valid;
+}
+
+static void set_recv_timeout(sock_t sock, int timeout_ms) {
+#ifdef _WIN32
+    DWORD tv = (DWORD)timeout_ms;
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof(tv));
+#else
+    struct timeval tv;
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof(tv));
+#endif
+}
+
 static void handle_client(sock_t client) {
+    set_recv_timeout(client, 5000);
     char buf[RECV_BUF_SIZE];
-    int received = recv(client, buf, sizeof(buf) - 1, 0);
-    if (received <= 0) {
+    size_t total = 0;
+    int header_complete = 0;
+    while (total < sizeof(buf) - 1) {
+        int received = recv(client, buf + total, (int)(sizeof(buf) - 1 - total), 0);
+        if (received <= 0) {
+            close_sock(client);
+            return;
+        }
+        total += (size_t)received;
+        buf[total] = '\0';
+        if (strstr(buf, "\r\n\r\n") != NULL) {
+            header_complete = 1;
+            break;
+        }
+    }
+    if (!header_complete) {
+        send_error(client, 400, "Bad Request", "Incomplete or oversized HTTP headers");
         close_sock(client);
         return;
     }
-    buf[received] = '\0';
+
+    if (!validate_host_header(buf)) {
+        send_error(client, 403, "Forbidden", "Invalid Host header");
+        close_sock(client);
+        return;
+    }
 
     char method[16] = {0};
     char raw_url[MAX_PATH_BUF] = {0};
@@ -386,7 +594,7 @@ static void handle_client(sock_t client) {
             return;
         }
 
-        FILE* f = fopen(g_archive.exe_path, "rb");
+        FILE* f = open_file_utf8(g_archive.exe_path, "rb");
         if (!f) {
             send_error(client, 500, "Internal Server Error", "Failed to open archive");
             close_sock(client);
@@ -405,11 +613,17 @@ static void handle_client(sock_t client) {
                             (unsigned long long)entry->size,
                             entry->is_gzip ? "Content-Encoding: gzip\r\n" : "",
                             cache_ctrl);
+        if (hlen < 0 || (size_t)hlen >= sizeof(header)) {
+            fclose(f);
+            send_error(client, 500, "Internal Server Error", "Response header too large");
+            close_sock(client);
+            return;
+        }
         send_all(client, header, (size_t)hlen);
 
         if (!is_head && entry->size > 0) {
             if (file_seek64(f, g_archive.archive_base + entry->offset, SEEK_SET) == 0) {
-                char chunk[32768];
+                char chunk[8192];
                 uint64_t remaining = entry->size;
                 while (remaining > 0) {
                     size_t to_read = remaining > sizeof(chunk) ? sizeof(chunk) : (size_t)remaining;
@@ -426,8 +640,13 @@ static void handle_client(sock_t client) {
     }
 
     char fs_path[MAX_PATH_BUF];
-    snprintf(fs_path, sizeof(fs_path), "%s%s", g_root_dir, req_path);
-    FILE* f = fopen(fs_path, "rb");
+    int plen = snprintf(fs_path, sizeof(fs_path), "%s%s", g_root_dir, req_path);
+    if (plen < 0 || (size_t)plen >= sizeof(fs_path) || !is_regular_file_utf8(fs_path)) {
+        send_error(client, 404, "Not Found", "Not Found");
+        close_sock(client);
+        return;
+    }
+    FILE* f = open_file_utf8(fs_path, "rb");
     if (!f) {
         send_error(client, 404, "Not Found", "Not Found");
         close_sock(client);
@@ -448,10 +667,16 @@ static void handle_client(sock_t client) {
                         guess_content_type(req_path),
                         (unsigned long long)fsize,
                         cache_ctrl);
+    if (hlen < 0 || (size_t)hlen >= sizeof(header)) {
+        fclose(f);
+        send_error(client, 500, "Internal Server Error", "Response header too large");
+        close_sock(client);
+        return;
+    }
     send_all(client, header, (size_t)hlen);
 
     if (!is_head && fsize > 0) {
-        char chunk[32768];
+        char chunk[8192];
         size_t n;
         while ((n = fread(chunk, 1, sizeof(chunk), f)) > 0) {
             if (!send_all(client, chunk, n)) break;
@@ -498,9 +723,33 @@ static uint32_t fnv1a_hash(const char* s) {
     return h;
 }
 
+static uint32_t fnv1a_hash_bytes(uint32_t h, const uint8_t* data, size_t len) {
+    for (size_t i = 0; i < len; i++) {
+        h ^= data[i];
+        h *= 16777619u;
+    }
+    return h;
+}
+
 static uint16_t derive_default_port(void) {
-    if (g_archive.enabled && g_archive.entry_count > 0) {
+    if (g_archive.enabled && g_archive.archive_end > g_archive.archive_base) {
         uint32_t h = 2166136261u;
+        FILE* f = open_file_utf8(g_archive.exe_path, "rb");
+        if (f) {
+            if (file_seek64(f, g_archive.archive_base, SEEK_SET) == 0) {
+                uint8_t chunk[32768];
+                uint64_t remaining = g_archive.archive_end - g_archive.archive_base;
+                while (remaining > 0) {
+                    size_t to_read = remaining > sizeof(chunk) ? sizeof(chunk) : (size_t)remaining;
+                    size_t n = fread(chunk, 1, to_read, f);
+                    if (n == 0) break;
+                    h = fnv1a_hash_bytes(h, chunk, n);
+                    remaining -= n;
+                }
+            }
+            fclose(f);
+            return (uint16_t)(30000u + (h % 25000u));
+        }
         for (size_t i = 0; i < g_archive.entry_count; i++) {
             uint32_t eh = fnv1a_hash(g_archive.entries[i].path);
             h ^= eh;
@@ -512,13 +761,24 @@ static uint16_t derive_default_port(void) {
 }
 
 int main(int argc, char** argv) {
+#ifndef _WIN32
+    signal(SIGPIPE, SIG_IGN);
+#endif
     int port = -1;
     int no_open = 0;
     const char* custom_dir = NULL;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
-            port = atoi(argv[++i]);
+            const char* pstr = argv[++i];
+            errno = 0;
+            char* end = NULL;
+            long pval = strtol(pstr, &end, 10);
+            if (errno == ERANGE || end == pstr || *end != '\0' || pval < 1 || pval > 65535) {
+                fprintf(stderr, "Invalid port: %s (expected 1..65535)\n", pstr);
+                return 1;
+            }
+            port = (int)pval;
         } else if (strcmp(argv[i], "--dir") == 0 && i + 1 < argc) {
             custom_dir = argv[++i];
         } else if (strcmp(argv[i], "--no-open") == 0) {
@@ -526,9 +786,22 @@ int main(int argc, char** argv) {
         }
     }
 
-    if (!load_embedded_archive()) {
+    int archive_status = load_embedded_archive();
+    if (archive_status < 0) {
+        fprintf(stderr, "Failed to load embedded archive.\n");
+        return 1;
+    }
+    if (archive_status == 0) {
         if (custom_dir) {
-            snprintf(g_root_dir, sizeof(g_root_dir), "%s", custom_dir);
+            int dlen = snprintf(g_root_dir, sizeof(g_root_dir), "%s", custom_dir);
+            if (dlen < 0 || (size_t)dlen >= sizeof(g_root_dir)) {
+                fprintf(stderr, "Directory path too long\n");
+                return 1;
+            }
+            size_t rlen = strlen(g_root_dir);
+            while (rlen > 1 && (g_root_dir[rlen - 1] == '/' || g_root_dir[rlen - 1] == '\\')) {
+                g_root_dir[--rlen] = '\0';
+            }
         } else {
             char exe_path[MAX_PATH_BUF];
             char exe_dir[MAX_PATH_BUF];
@@ -556,7 +829,11 @@ int main(int argc, char** argv) {
     }
 
     int opt = 1;
+#ifdef _WIN32
+    setsockopt(server, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char*)&opt, sizeof(opt));
+#else
     setsockopt(server, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
+#endif
 
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
@@ -564,31 +841,16 @@ int main(int argc, char** argv) {
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
     int bound = 0;
-    if (port >= 0) {
-        addr.sin_port = htons((uint16_t)port);
-        if (bind(server, (struct sockaddr*)&addr, sizeof(addr)) == 0) {
-            bound = 1;
-        }
-    } else {
-        /* 使用基于内容派生的确定性端口, 保证每次双击启动 Origin 一致从而保留 IndexedDB 数据 */
-        uint16_t base_port = derive_default_port();
-        for (uint16_t offset = 0; offset < 20; offset++) {
-            addr.sin_port = htons((uint16_t)(base_port + offset));
-            if (bind(server, (struct sockaddr*)&addr, sizeof(addr)) == 0) {
-                bound = 1;
-                break;
-            }
-        }
-        if (!bound) {
-            addr.sin_port = 0;
-            if (bind(server, (struct sockaddr*)&addr, sizeof(addr)) == 0) {
-                bound = 1;
-            }
-        }
+    uint16_t target_port = (port >= 0) ? (uint16_t)port : derive_default_port();
+    addr.sin_port = htons(target_port);
+    if (bind(server, (struct sockaddr*)&addr, sizeof(addr)) == 0) {
+        bound = 1;
     }
 
     if (!bound) {
-        fprintf(stderr, "bind() failed on port %d\n", port);
+        fprintf(stderr,
+                "Port %u is already in use. Close the existing instance or pass --port <port> to bind another port.\n",
+                (unsigned)target_port);
         close_sock(server);
         return 1;
     }
@@ -596,6 +858,9 @@ int main(int argc, char** argv) {
     socklen_t addr_len = sizeof(addr);
     if (getsockname(server, (struct sockaddr*)&addr, &addr_len) == 0) {
         port = ntohs(addr.sin_port);
+        g_bound_port = (uint16_t)port;
+    } else {
+        g_bound_port = target_port;
     }
 
     if (listen(server, 64) != 0) {

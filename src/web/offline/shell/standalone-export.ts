@@ -3,22 +3,20 @@ import { 版本目录 } from '../../../model/offline-version/offline-version'
 import {
   构造独立归档字节,
   构造跳转首页HTML,
+  独立元数据模式,
+  独立元数据路径,
+  独立平台列表,
+  独立平台选项,
   独立归档条目,
   独立数据库路径,
+  独立程序平台,
 } from '../../../model/offline-version/standalone-archive'
 import { 离线存储 } from '../offline-store'
 import { 持有版本操作锁, 版本操作被占用提示 } from '../offline-version-op'
 import { 外壳SQLite客户端 } from './shell-sqlite-client'
 
-export type 独立程序平台 = 'win-x64' | 'linux-x64' | 'macos-arm64'
-
-export type 独立平台选项 = { 平台: 独立程序平台; 名称: string; 壳文件名: string; 输出扩展名: string }
-
-export let 独立平台列表: 独立平台选项[] = [
-  { 平台: 'win-x64', 名称: 'Windows (x64)', 壳文件名: 'standalone-server-win-x64.exe', 输出扩展名: '.exe' },
-  { 平台: 'linux-x64', 名称: 'Linux (x64)', 壳文件名: 'standalone-server-linux-x64', 输出扩展名: '' },
-  { 平台: 'macos-arm64', 名称: 'macOS (Apple Silicon)', 壳文件名: 'standalone-server-macos-arm64', 输出扩展名: '' },
-]
+export { 独立平台列表 }
+export type { 独立平台选项, 独立程序平台 }
 
 export function 探测默认平台(): 独立程序平台 {
   let ua = navigator.userAgent.toLowerCase()
@@ -106,17 +104,23 @@ export async function 导出独立运行程序(
 
       let 条目列表: 独立归档条目[] = []
       let 已有路径 = new Set<string>()
-      let 版本前缀 = `${new URL(作用域).pathname}${版本目录}/${指针.version}/`
+      let 版本前缀 = decodeURIComponent(`${new URL(作用域).pathname}${版本目录(指针.version)}`)
       let 入口路径 = `${版本前缀}index.html`
+      let 支持独立包数据导入 = false
 
       for (let 请求 of 请求列表) {
         let 缓存响应 = await 缓存.match(请求)
         if (缓存响应 === undefined) continue
-        let 路径名 = new URL(请求.url).pathname
+        let 路径名 = decodeURIComponent(new URL(请求.url).pathname)
         if (已有路径.has(路径名) === true) continue
         已有路径.add(路径名)
         let 原始 = new Uint8Array(await 缓存响应.arrayBuffer())
-        let 类型 = 缓存响应.headers.get('content-type') ?? 推断内容类型(路径名)
+        if (路径名.toLowerCase().endsWith('.js') === true && 支持独立包数据导入 === false) {
+          let 文本 = new TextDecoder().decode(原始)
+          if (文本.includes(独立元数据路径) === true) 支持独立包数据导入 = true
+        }
+        let 原始类型 = 缓存响应.headers.get('content-type')
+        let 类型 = 原始类型 !== null && 原始类型.trim() !== '' ? 原始类型 : 推断内容类型(路径名)
         let 压缩结果 = await 按需Gzip压缩(原始)
         条目列表.push({ path: 路径名, contentType: 类型, isGzip: 压缩结果.isGzip, bytes: 压缩结果.bytes })
       }
@@ -125,7 +129,7 @@ export async function 导出独立运行程序(
         return { 结果: '失败', 说明: `当前版本缓存缺少入口文件 (${入口路径})，建议先修复当前版本` }
       }
 
-      let 跳转字节 = new TextEncoder().encode(构造跳转首页HTML(入口路径))
+      let 跳转字节 = new TextEncoder().encode(构造跳转首页HTML(encodeURI(入口路径)))
       if (已有路径.has('/index.html') === false) {
         条目列表.push({ path: '/index.html', contentType: 'text/html; charset=utf-8', isGzip: false, bytes: 跳转字节 })
       }
@@ -150,6 +154,16 @@ export async function 导出独立运行程序(
         if (槽 !== undefined) {
           let 数据库字节 = await 数据库.导出(槽.fileName)
           if (数据库字节.byteLength > 0) {
+            if (支持独立包数据导入 === false) {
+              return {
+                结果: '失败',
+                说明: `当前已安装版本 (${指针.version}) 不支持独立包数据库导入，请先升级业务版本或取消勾选“包含当前数据库”`,
+              }
+            }
+            let 摘要 = await 数据库.读取摘要(槽.fileName)
+            if (摘要.完整性问题 !== undefined) {
+              return { 结果: '失败', 说明: `当前数据库完整性校验未通过 (${摘要.完整性问题})，无法打包进独立程序` }
+            }
             let 压缩库 = await 按需Gzip压缩(数据库字节)
             条目列表.push({
               path: 独立数据库路径,
@@ -162,14 +176,25 @@ export async function 导出独立运行程序(
         }
       }
 
+      // 每次导出写入唯一实例元数据, 确保独立包环境可识别且不同导出包使用独立数据库文件名
+      let 元数据字节 = new TextEncoder().encode(
+        JSON.stringify(
+          独立元数据模式.parse({ schemaVersion: 1, instanceId: crypto.randomUUID(), hasDatabase: 实际包含数据库 }),
+        ),
+      )
+      条目列表.push({
+        path: 独立元数据路径,
+        contentType: 'application/json; charset=utf-8',
+        isGzip: false,
+        bytes: 元数据字节,
+      })
+
       let 归档字节 = 构造独立归档字节(空壳字节, 条目列表)
-      let 拷贝 = new Uint8Array(归档字节.byteLength)
-      拷贝.set(归档字节)
       let 文件名 = `${项目标识}-${指针.version}-${平台信息.平台}${平台信息.输出扩展名}`
       return {
         结果: '成功',
         文件名,
-        内容: new Blob([拷贝.buffer], { type: 'application/octet-stream' }),
+        内容: new Blob([归档字节], { type: 'application/octet-stream' }),
         包含数据库: 实际包含数据库,
         文件数: 条目列表.length,
       }

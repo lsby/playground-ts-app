@@ -8,6 +8,11 @@ export let 构建任务表 = 定义任务({
     运行: [命令('tsc', '--project', './tsconfig.build.json'), 命令('tsc-alias', '-p', './tsconfig.build.json', '-f')],
     公开: false,
   },
+  'build:standalone-shells': {
+    说明: '本地编译纯前端离线独立运行壳 (需要 Zig)',
+    运行: 命令('tsx', 'scripts/public/offline/build-standalone-shells.ts'),
+    传递参数: true,
+  },
 
   // 打包
   'bundle:web': {

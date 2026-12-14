@@ -7,29 +7,74 @@ import { createOnMessageCallback } from 'kysely-wasqlite-worker'
 import { z } from 'zod'
 import { 项目标识 } from '../../app/meta-info'
 import { 校验放行阶段 } from '../../model/offline-version/offline-version'
-import { 独立数据库路径 } from '../../model/offline-version/standalone-archive'
+import {
+  独立元数据,
+  独立元数据模式,
+  独立元数据路径,
+  独立数据库路径,
+} from '../../model/offline-version/standalone-archive'
 import { 校验查询参数名 } from '../offline/offline-protocol'
+import { 删除槽数据库 } from '../offline/offline-slot-file'
 import { 离线存储 } from '../offline/offline-store'
 import { 持有校验资源锁 } from '../offline/offline-verify-lifecycle'
-import { 导入数据库文件, 读取槽摘要 } from '../offline/sqlite-slot-ops'
+import { 导入数据库文件, 检查数据库文件存在 } from '../offline/sqlite-slot-ops'
 
-async function 按需导入独立包数据库(文件名: string): Promise<void> {
-  if (self.name !== '') return
+async function 生成短实例文件名(原文件名: string, 实例Id: string): Promise<string> {
+  let 摘要 = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${原文件名}:${实例Id}`))
+  let 十六进制 = Array.from(new Uint8Array(摘要))
+    .slice(0, 8)
+    .map((字节): string => 字节.toString(16).padStart(2, '0'))
+    .join('')
+  // SQLite IndexedDB VFS 的 mxPathname 上限为 64 字节; 固定 19 字节 (加 .db 后 22 字节) 避免超限
+  return `sa-${十六进制}`
+}
+
+async function 读取独立包元数据(): Promise<独立元数据 | undefined> {
+  if (self.name !== '') return undefined
+  let 响应: Response
   try {
-    await 读取槽摘要(文件名)
-    return
+    响应 = await fetch(new URL(独立元数据路径, self.location.origin).href, { cache: 'no-store' })
   } catch {
-    // 本地尚无数据库文件, 继续探测同源是否存在独立导出包的预置数据库
+    return undefined
   }
-  try {
+  if (响应.ok === false) return undefined
+  let 内容类型 = (响应.headers.get('content-type') ?? '').toLowerCase()
+  if (内容类型.includes('application/json') === false) return undefined
+  return 独立元数据模式.parse(await 响应.json())
+}
+
+async function 准备独立包数据库(文件名: string): Promise<string> {
+  let 元数据 = await 读取独立包元数据()
+  if (元数据 === undefined) return 文件名
+
+  let 实例文件名 = await 生成短实例文件名(文件名, 元数据.instanceId)
+  if (元数据.hasDatabase === false) return 实例文件名
+
+  await navigator.locks.request(`standalone-db-init:${实例文件名}`, { mode: 'exclusive' }, async () => {
+    // 全部存在性检查与导入均在独占锁内完成, 防止多标签页在导入/回读窗口期内读到半成品库
+    if ((await 检查数据库文件存在(实例文件名)) === true) return
+
     let 响应 = await fetch(new URL(独立数据库路径, self.location.origin).href, { cache: 'no-store' })
-    if (响应.ok === false) return
+    if (响应.ok === false) {
+      throw new Error(`拉取独立包预置数据库失败 (HTTP ${String(响应.status)})`)
+    }
     let 缓冲 = await 响应.arrayBuffer()
-    if (缓冲.byteLength === 0) return
-    await 导入数据库文件(文件名, new Uint8Array(缓冲))
-  } catch {
-    // 非独立导出包环境或未携带预置数据库时静默忽略, 交由后续流程创建空库
-  }
+    if (缓冲.byteLength === 0) {
+      throw new Error('独立包预置数据库为空文件')
+    }
+    try {
+      await 导入数据库文件(实例文件名, new Uint8Array(缓冲))
+    } catch (错误) {
+      // 导入失败时清理可能残留的半成品数据库文件, 避免下次启动误判已导入而跳过预置数据
+      try {
+        await 删除槽数据库(实例文件名)
+      } catch (清理错误) {
+        console.error('清理失败的独立包数据库残留失败', 清理错误)
+      }
+      throw 错误
+    }
+  })
+  return 实例文件名
 }
 
 async function 持有数据库校验锁(文件名: string): Promise<void> {
@@ -59,8 +104,8 @@ async function 持有数据库校验锁(文件名: string): Promise<void> {
 createOnMessageCallback(
   async ({ fileName, url }) => {
     await 持有数据库校验锁(fileName)
-    await 按需导入独立包数据库(fileName)
-    let 数据库 = await initSQLiteCore(useIdbStorage(fileName, url === undefined ? {} : { url }))
+    let 实际文件名 = await 准备独立包数据库(fileName)
+    let 数据库 = await initSQLiteCore(useIdbStorage(实际文件名, url === undefined ? {} : { url }))
     try {
       await run(数据库, 'PRAGMA foreign_keys = ON')
       z.array(z.object({ foreign_keys: z.literal(1) }).strict())

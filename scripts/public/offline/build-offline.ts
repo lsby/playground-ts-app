@@ -178,6 +178,9 @@ export async function 组装离线产物(参数: {
   配置: 离线配置
   // 默认读取 prisma/migrations 的完整迁移列表; 需求测试构建带额外迁移的版本时由调用方显式传入完整列表
   迁移列表?: 迁移条目[]
+  // 网站正式构建时要求独立运行壳必须齐全; 单元测试仅验证离线版本流程时可跳过
+  要求独立壳?: boolean
+  独立壳文件列表?: string[]
 }): Promise<void> {
   let { 业务目录, 外壳目录, 暂存目录, 版本, gitCommit, 配置 } = 参数
   if (fs.existsSync(path.join(外壳目录, 'index.html')) === false) throw new 网站发布错误('外壳产物缺少 index.html')
@@ -185,8 +188,30 @@ export async function 组装离线产物(参数: {
   fs.mkdirSync(暂存目录, { recursive: true })
   // Node 24 的同步递归复制在 Windows 中文路径下可能直接终止进程, 使用异步文件操作保留正常的错误处理.
   await fs.promises.cp(外壳目录, 暂存目录, { recursive: true })
-  if (fs.existsSync(独立壳构建目录) === true) {
-    await fs.promises.cp(独立壳构建目录, path.join(暂存目录, 'standalone-shells'), { recursive: true })
+  if (参数.要求独立壳 === true) {
+    if (fs.existsSync(独立壳构建目录) === false) {
+      throw new 网站发布错误(`缺少独立运行壳目录: ${独立壳构建目录}，请先运行 npm run task -- build:standalone-shells`)
+    }
+    let 期望文件列表 = 参数.独立壳文件列表 ?? []
+    let 独立壳目标目录 = path.join(暂存目录, 'standalone-shells')
+    fs.mkdirSync(独立壳目标目录, { recursive: true })
+    for (let 文件名 of 期望文件列表) {
+      let 源路径 = path.join(独立壳构建目录, 文件名)
+      if (fs.existsSync(源路径) === false || fs.statSync(源路径).size === 0) {
+        throw new 网站发布错误(`缺少独立运行壳文件: ${源路径}，请先运行 npm run task -- build:standalone-shells`)
+      }
+      await fs.promises.cp(源路径, path.join(独立壳目标目录, 文件名))
+    }
+  } else if (fs.existsSync(独立壳构建目录) === true) {
+    let 独立壳目标目录 = path.join(暂存目录, 'standalone-shells')
+    let 期望文件列表 = 参数.独立壳文件列表 ?? []
+    for (let 文件名 of 期望文件列表) {
+      let 源路径 = path.join(独立壳构建目录, 文件名)
+      if (fs.existsSync(源路径) === true && fs.statSync(源路径).size > 0) {
+        fs.mkdirSync(独立壳目标目录, { recursive: true })
+        await fs.promises.cp(源路径, path.join(独立壳目标目录, 文件名))
+      }
+    }
   }
   let 版本目录路径 = path.join(暂存目录, 版本目录(版本))
   if (fs.existsSync(版本目录路径) === true) throw new 网站发布错误('外壳产物与版本目录冲突')
