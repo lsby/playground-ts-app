@@ -700,17 +700,162 @@ static void* client_thread(void* param) {
 }
 #endif
 
-static void open_browser(const char* url) {
+static void build_portable_data_dir(char* out, size_t out_size) {
+    char exe_path[MAX_PATH_BUF];
+    if (!get_executable_path(exe_path, sizeof(exe_path))) {
+        snprintf(out, out_size, "./standalone-data");
+        return;
+    }
 #ifdef _WIN32
+    size_t len = strlen(exe_path);
+    if (len > 4 && ascii_strncasecmp(exe_path + len - 4, ".exe", 4) == 0) {
+        exe_path[len - 4] = '\0';
+    }
+#endif
+    snprintf(out, out_size, "%s-data", exe_path);
+}
+
+#ifdef _WIN32
+static int try_launch_chromium_win(const char* browser_utf8, const char* data_dir_utf8, const char* url) {
+    char cmd_utf8[MAX_PATH_BUF * 2 + 256];
+    int n = snprintf(
+        cmd_utf8,
+        sizeof(cmd_utf8),
+        "\"%s\" --user-data-dir=\"%s\" --no-first-run --no-default-browser-check --app=%s",
+        browser_utf8,
+        data_dir_utf8,
+        url);
+    if (n < 0 || (size_t)n >= sizeof(cmd_utf8)) return 0;
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, cmd_utf8, -1, NULL, 0);
+    if (wlen <= 0) return 0;
+    wchar_t* wcmd = (wchar_t*)malloc((size_t)wlen * sizeof(wchar_t));
+    if (!wcmd) return 0;
+    MultiByteToWideChar(CP_UTF8, 0, cmd_utf8, -1, wcmd, wlen);
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    memset(&pi, 0, sizeof(pi));
+    si.cb = sizeof(si);
+    BOOL ok = CreateProcessW(NULL, wcmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+    free(wcmd);
+    if (!ok) return 0;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 1;
+}
+
+static int file_exists_utf8(const char* utf8_path) {
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, utf8_path, -1, NULL, 0);
+    if (wlen <= 0) return 0;
+    wchar_t* wpath = (wchar_t*)malloc((size_t)wlen * sizeof(wchar_t));
+    if (!wpath) return 0;
+    MultiByteToWideChar(CP_UTF8, 0, utf8_path, -1, wpath, wlen);
+    DWORD attrs = GetFileAttributesW(wpath);
+    free(wpath);
+    return (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0);
+}
+#else
+static int try_spawn_chromium_posix(const char* browser, const char* data_dir, const char* url, int use_path) {
+    char arg_dir[MAX_PATH_BUF + 32];
+    char arg_app[256];
+    snprintf(arg_dir, sizeof(arg_dir), "--user-data-dir=%s", data_dir);
+    snprintf(arg_app, sizeof(arg_app), "--app=%s", url);
+    pid_t pid = fork();
+    if (pid < 0) return 0;
+    if (pid == 0) {
+        (void)freopen("/dev/null", "r", stdin);
+        (void)freopen("/dev/null", "w", stdout);
+        (void)freopen("/dev/null", "w", stderr);
+        const char* argv_exec[] = {
+            browser,
+            arg_dir,
+            "--no-first-run",
+            "--no-default-browser-check",
+            arg_app,
+            NULL,
+        };
+        if (use_path) {
+            execvp(browser, (char* const*)argv_exec);
+        } else {
+            execv(browser, (char* const*)argv_exec);
+        }
+        _exit(127);
+    }
+    return 1;
+}
+#endif
+
+static int open_browser(const char* url, int system_browser, const char* data_dir) {
+#ifdef _WIN32
+    if (!system_browser) {
+        const char* env_specs[][2] = {
+            {"ProgramFiles(x86)", "\\Microsoft\\Edge\\Application\\msedge.exe"},
+            {"ProgramFiles", "\\Microsoft\\Edge\\Application\\msedge.exe"},
+            {"LocalAppData", "\\Microsoft\\Edge\\Application\\msedge.exe"},
+            {"ProgramFiles", "\\Google\\Chrome\\Application\\chrome.exe"},
+            {"ProgramFiles(x86)", "\\Google\\Chrome\\Application\\chrome.exe"},
+            {"LocalAppData", "\\Google\\Chrome\\Application\\chrome.exe"},
+        };
+        for (size_t i = 0; i < sizeof(env_specs) / sizeof(env_specs[0]); i++) {
+            const char* base = getenv(env_specs[i][0]);
+            if (!base || !*base) continue;
+            char candidate[MAX_PATH_BUF];
+            int n = snprintf(candidate, sizeof(candidate), "%s%s", base, env_specs[i][1]);
+            if (n > 0 && (size_t)n < sizeof(candidate) && file_exists_utf8(candidate)) {
+                if (try_launch_chromium_win(candidate, data_dir, url)) return 1;
+            }
+        }
+        return 0;
+    }
     ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL);
+    return 1;
 #elif defined(__APPLE__)
+    if (!system_browser) {
+        const char* mac_browsers[] = {
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        };
+        for (size_t i = 0; i < sizeof(mac_browsers) / sizeof(mac_browsers[0]); i++) {
+            if (access(mac_browsers[i], X_OK) == 0) {
+                if (try_spawn_chromium_posix(mac_browsers[i], data_dir, url, 0)) return 1;
+            }
+        }
+        return 0;
+    }
     char cmd[512];
     snprintf(cmd, sizeof(cmd), "open \"%s\"", url);
     (void)system(cmd);
+    return 1;
 #else
+    if (!system_browser) {
+        const char* linux_browsers[] = {
+            "google-chrome",
+            "chromium",
+            "chromium-browser",
+            "microsoft-edge",
+        };
+        const char* path_env = getenv("PATH");
+        if (path_env && *path_env) {
+            for (size_t i = 0; i < sizeof(linux_browsers) / sizeof(linux_browsers[0]); i++) {
+                char path_copy[MAX_PATH_BUF];
+                snprintf(path_copy, sizeof(path_copy), "%s", path_env);
+                char* saveptr = NULL;
+                for (char* dir = strtok_r(path_copy, ":", &saveptr); dir != NULL; dir = strtok_r(NULL, ":", &saveptr)) {
+                    char candidate[MAX_PATH_BUF];
+                    snprintf(candidate, sizeof(candidate), "%s/%s", dir, linux_browsers[i]);
+                    if (access(candidate, X_OK) == 0) {
+                        if (try_spawn_chromium_posix(candidate, data_dir, url, 0)) return 1;
+                    }
+                }
+            }
+        }
+        return 0;
+    }
     char cmd[512];
     snprintf(cmd, sizeof(cmd), "xdg-open \"%s\" >/dev/null 2>&1 &", url);
     (void)system(cmd);
+    return 1;
 #endif
 }
 
@@ -766,6 +911,7 @@ int main(int argc, char** argv) {
 #endif
     int port = -1;
     int no_open = 0;
+    int system_browser = 0;
     const char* custom_dir = NULL;
 
     for (int i = 1; i < argc; i++) {
@@ -783,6 +929,8 @@ int main(int argc, char** argv) {
             custom_dir = argv[++i];
         } else if (strcmp(argv[i], "--no-open") == 0) {
             no_open = 1;
+        } else if (strcmp(argv[i], "--system-browser") == 0) {
+            system_browser = 1;
         }
     }
 
@@ -869,15 +1017,28 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    char data_dir[MAX_PATH_BUF];
+    build_portable_data_dir(data_dir, sizeof(data_dir));
+
     char url[128];
     snprintf(url, sizeof(url), "http://127.0.0.1:%d/", port);
     printf("Standalone server running at %s\n", url);
     printf("Mode: %s\n", g_archive.enabled ? "Embedded Archive (LSBYSA01)" : g_root_dir);
+    if (!system_browser) {
+        printf("Portable data dir: %s\n", data_dir);
+    }
     printf("Close this window or press Ctrl+C to stop.\n");
     fflush(stdout);
 
     if (!no_open) {
-        open_browser(url);
+        if (!open_browser(url, system_browser, data_dir)) {
+            fprintf(
+                stderr,
+                "No Edge / Chrome / Chromium browser found for isolated portable mode.\n"
+                "Install Edge/Chrome/Chromium, or pass --system-browser / --no-open to override.\n");
+            close_sock(server);
+            return 1;
+        }
     }
 
     for (;;) {

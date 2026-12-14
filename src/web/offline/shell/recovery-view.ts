@@ -18,7 +18,11 @@ export type 恢复页操作集 = {
   导出槽: (槽: 槽条目) => void
   删除槽: (槽: 槽条目) => void
   选择备份文件: (文件: File) => void
-  导出独立程序: (平台: 独立程序平台, 包含数据库: boolean) => void
+  当前独立版本?: string
+  当前独立平台?: 独立程序平台
+  当前包含数据库?: boolean
+  变更独立导出选项?: (版本: string, 平台: 独立程序平台, 包含数据库: boolean) => void
+  导出独立程序: (版本: string, 平台: 独立程序平台, 包含数据库: boolean, 槽id?: string) => void
   申请持久存储: () => void
   一键清理: () => void
   维护运行操作: (名称: string, 任务: () => Promise<string | undefined>) => Promise<void>
@@ -39,13 +43,13 @@ function 创建版本表(
   操作回调: { 删除版本: (条目: 版本条目, 保留槽: boolean) => void },
 ): HTMLElement {
   return 创建表格(
-    ['版本', '状态', '大小', '安装时间', '绑定槽', '数据库迁移', '操作'],
+    ['版本', '状态', '大小', '安装时间', '绑定存档', '数据库迁移', '操作'],
     列表.版本.map((条目): Array<string | HTMLElement> => {
       let 状态 = 条目.是当前 ? '当前使用' : 条目.绑定槽id.length === 0 ? '未使用' : '历史版本'
       let 操作: HTMLElement[] = []
       if (条目.是当前 === false) {
-        操作.push(创建危险按钮('删除版本和槽', () => 操作回调.删除版本(条目, false)))
-        if (条目.绑定槽id.length !== 0) 操作.push(创建次要按钮('只删版本保留槽', () => 操作回调.删除版本(条目, true)))
+        操作.push(创建危险按钮('删除版本和存档', () => 操作回调.删除版本(条目, false)))
+        if (条目.绑定槽id.length !== 0) 操作.push(创建次要按钮('只删版本保留存档', () => 操作回调.删除版本(条目, true)))
       }
       return [
         条目.登记.version,
@@ -69,7 +73,7 @@ function 创建槽表(
     列表.槽.map((条目): Array<string | HTMLElement> => {
       let 操作: HTMLElement[] = []
       if (条目.是当前 === false && 条目.版本已登记 === true)
-        操作.push(创建按钮('回退到此槽', () => 操作回调.回退到槽(条目)))
+        操作.push(创建按钮('回退到此存档', () => 操作回调.回退到槽(条目)))
       操作.push(创建次要按钮('导出', () => 操作回调.导出槽(条目)))
       if (条目.是当前 === false) 操作.push(创建危险按钮('删除', () => 操作回调.删除槽(条目)))
       return [
@@ -105,19 +109,71 @@ export function 构建恢复页节点列表(
     },
   })
   let 当前槽 = 列表.槽.find((项) => 项.是当前 === true)
-  let 平台选择 = 创建元素('select', {
-    style: {
-      padding: '6px 10px',
-      borderRadius: 'var(--圆角-小)',
-      border: '1px solid var(--边框颜色)',
-      background: 'var(--背景颜色)',
-      color: 'var(--文字颜色)',
+  let 默认版本 =
+    操作.当前独立版本 !== undefined && 列表.版本.some((项) => 项.登记.version === 操作.当前独立版本)
+      ? 操作.当前独立版本
+      : (列表.当前指针?.version ?? 列表.版本[0]?.登记.version ?? '')
+  let 初始平台 = 操作.当前独立平台 ?? 探测默认平台()
+  let 初始包含数据库 = 操作.当前包含数据库 ?? true
+  let 下拉样式 = {
+    padding: '6px 10px',
+    borderRadius: 'var(--圆角-小)',
+    border: '1px solid var(--边框颜色)',
+    background: 'var(--背景颜色)',
+    color: 'var(--文字颜色)',
+  }
+  let 查找版本对应槽 = (版本号: string): 槽条目 | undefined => {
+    if (列表.当前指针?.version === 版本号 && 当前槽 !== undefined) return 当前槽
+    return 列表.槽.find((项) => 项.槽.version === 版本号)
+  }
+  let 携带数据库复选框 = 创建元素('input', { type: 'checkbox', checked: 初始包含数据库 })
+  let 数据库说明标签 = 创建元素('span', { textContent: '包含对应数据存档' })
+  let 同步数据库可用性 = (版本号: string): void => {
+    let 关联槽 = 查找版本对应槽(版本号)
+    if (关联槽 === undefined) {
+      携带数据库复选框.checked = false
+      携带数据库复选框.disabled = true
+      数据库说明标签.textContent = '该版本无关联数据存档（仅导出程序）'
+    } else {
+      携带数据库复选框.disabled = false
+      携带数据库复选框.checked = 操作.当前包含数据库 ?? true
+      数据库说明标签.textContent =
+        关联槽.是当前 === true ? '包含当前数据存档' : `包含历史存档 (${简写标识(关联槽.槽.id)})`
+    }
+  }
+  let 通知选项变更 = (): void => {
+    let 选定平台 = 独立平台列表.find((项) => 项.平台 === 平台选择.value)
+    if (选定平台 !== undefined) {
+      操作.变更独立导出选项?.(版本选择.value, 选定平台.平台, 携带数据库复选框.checked)
+    }
+  }
+  let 版本选择 = 创建元素('select', {
+    style: 下拉样式,
+    onchange: (): void => {
+      同步数据库可用性(版本选择.value)
+      通知选项变更()
     },
-    children: 独立平台列表.map((项) =>
-      创建元素('option', { value: 项.平台, textContent: 项.名称, selected: 项.平台 === 探测默认平台() }),
+    children: 列表.版本.map((项) =>
+      创建元素('option', {
+        value: 项.登记.version,
+        textContent: 项.是当前 ? `${项.登记.version}（当前使用）` : 项.登记.version,
+        selected: 项.登记.version === 默认版本,
+      }),
     ),
   })
-  let 携带数据库复选框 = 创建元素('input', { type: 'checkbox', checked: true })
+  let 平台选择 = 创建元素('select', {
+    style: 下拉样式,
+    onchange: (): void => {
+      通知选项变更()
+    },
+    children: 独立平台列表.map((项) =>
+      创建元素('option', { value: 项.平台, textContent: 项.名称, selected: 项.平台 === 初始平台 }),
+    ),
+  })
+  携带数据库复选框.onchange = (): void => {
+    通知选项变更()
+  }
+  同步数据库可用性(默认版本)
   let 返回按钮 = 创建次要按钮('返回', 操作.返回动作)
   返回按钮.style.marginBottom = 'var(--间距-4)'
   return [
@@ -136,7 +192,7 @@ export function 构建恢复页节点列表(
         style: { display: 'flex', gap: 'var(--间距-2)', flexWrap: 'wrap' },
         children: [
           创建次要按钮('申请持久存储', 操作.申请持久存储),
-          创建危险按钮('一键清理所有非当前版本和槽', 操作.一键清理),
+          创建危险按钮('一键清理所有非当前版本和存档', 操作.一键清理),
         ],
       }),
     ]),
@@ -152,6 +208,35 @@ export function 构建恢复页节点列表(
           创建危险按钮('彻底重置', 操作.彻底重置),
         ],
       }),
+    ]),
+    创建分区('导出独立离线程序', [
+      创建段落('将已缓存的程序版本打包为单个本地可执行程序，无需部署服务器即可离线双击运行。', true),
+      ...(列表.版本.length === 0
+        ? [创建段落('尚未安装任何程序版本，无法导出。', true)]
+        : [
+            创建元素('div', {
+              style: { display: 'flex', gap: 'var(--间距-3)', alignItems: 'center', flexWrap: 'wrap' },
+              children: [
+                版本选择,
+                平台选择,
+                创建元素('label', {
+                  style: { display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' },
+                  children: [携带数据库复选框, 数据库说明标签],
+                }),
+                创建按钮('导出独立运行程序', () => {
+                  let 选定平台 = 独立平台列表.find((项) => 项.平台 === 平台选择.value)
+                  if (选定平台 === undefined) throw new Error(`未知独立程序平台: ${平台选择.value}`)
+                  let 关联槽 = 查找版本对应槽(版本选择.value)
+                  操作.导出独立程序(
+                    版本选择.value,
+                    选定平台.平台,
+                    携带数据库复选框.checked,
+                    携带数据库复选框.checked ? 关联槽?.槽.id : undefined,
+                  )
+                }),
+              ],
+            }),
+          ]),
     ]),
     创建分区('已缓存的程序版本', [
       创建段落('保留在浏览器里的各版本程序文件（当前正在使用的版本无法删除）。', true),
@@ -173,24 +258,6 @@ export function 构建恢复页节点列表(
         children: [
           创建按钮('导入备份文件', () => 文件选择.click()),
           ...(当前槽 === undefined ? [] : [创建次要按钮('导出当前数据备份', () => 操作.导出槽(当前槽))]),
-        ],
-      }),
-    ]),
-    创建分区('导出独立离线程序', [
-      创建段落('将当前已安装的程序版本打包为单个本地可执行程序，无需部署服务器即可离线双击运行。', true),
-      创建元素('div', {
-        style: { display: 'flex', gap: 'var(--间距-3)', alignItems: 'center', flexWrap: 'wrap' },
-        children: [
-          平台选择,
-          创建元素('label', {
-            style: { display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' },
-            children: [携带数据库复选框, 创建元素('span', { textContent: '包含当前数据库' })],
-          }),
-          创建按钮('导出独立运行程序', () => {
-            let 选定平台 = 独立平台列表.find((项) => 项.平台 === 平台选择.value)
-            if (选定平台 === undefined) throw new Error(`未知独立程序平台: ${平台选择.value}`)
-            操作.导出独立程序(选定平台.平台, 携带数据库复选框.checked)
-          }),
         ],
       }),
     ]),

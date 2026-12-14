@@ -1,5 +1,7 @@
 pnpm exec tsx scripts/git-hooks/check-staged-files.ts
-npm run task -- generate:all
-git add -- src/interface/interface-list.ts src/types/db.ts src/types/interface-type.ts src/web/pure-frontend/local-api-list.ts src/web/pure-frontend/local-schema.ts src/web/page/entry src/app/meta-info.ts
-npm run task -- check:type
-pnpm exec lint-staged
+if [ "$RELEASE_COMMIT_VERIFIED" != "1" ]; then
+  pnpm exec lint-staged
+  npm run task -- generate:all
+  git add -- src/interface/interface-list.ts src/types/db.ts src/types/interface-type.ts src/web/pure-frontend/local-api-list.ts src/web/pure-frontend/local-schema.ts src/web/page/entry src/app/meta-info.ts
+  npm run task -- check:type
+fi

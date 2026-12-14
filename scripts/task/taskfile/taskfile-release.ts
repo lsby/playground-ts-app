@@ -118,7 +118,7 @@ export let 发布任务表 = 定义任务({
     公开: false,
   },
   'release:verify': {
-    说明: '按选择运行单元测试并完成构建',
+    说明: '按选择运行单元测试、整理检查并完成构建',
     依赖: ['release:test', 'build:all'],
     参数传递目标: 'release:test',
     公开: false,

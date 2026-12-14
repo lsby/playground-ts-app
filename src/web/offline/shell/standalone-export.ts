@@ -72,6 +72,7 @@ export async function 导出独立运行程序(
   作用域: string,
   平台: 独立程序平台,
   包含当前数据库: boolean,
+  选项?: { 目标版本?: string; 目标槽id?: string },
 ): Promise<独立导出结果> {
   let 平台信息 = 查找平台选项(平台)
   let 壳响应: Response
@@ -94,17 +95,18 @@ export async function 导出独立运行程序(
   try {
     let 锁结果 = await 持有版本操作锁(async (): Promise<独立导出结果> => {
       let 指针 = await 存储.读当前指针()
-      if (指针 === undefined) return { 结果: '失败', 说明: '当前没有已安装的版本' }
-      let 登记 = await 存储.读版本登记(指针.version)
-      if (登记 === undefined) return { 结果: '失败', 说明: `找不到版本 ${指针.version} 的缓存登记` }
+      let 目标版本 = 选项?.目标版本 ?? 指针?.version
+      if (目标版本 === undefined) return { 结果: '失败', 说明: '当前没有已安装的版本' }
+      let 登记 = await 存储.读版本登记(目标版本)
+      if (登记 === undefined) return { 结果: '失败', 说明: `找不到版本 ${目标版本} 的缓存登记` }
 
       let 缓存 = await caches.open(登记.cacheName)
       let 请求列表 = await 缓存.keys()
-      if (请求列表.length === 0) return { 结果: '失败', 说明: `版本 ${指针.version} 的缓存为空，无法导出` }
+      if (请求列表.length === 0) return { 结果: '失败', 说明: `版本 ${目标版本} 的缓存为空，无法导出` }
 
       let 条目列表: 独立归档条目[] = []
       let 已有路径 = new Set<string>()
-      let 版本前缀 = decodeURIComponent(`${new URL(作用域).pathname}${版本目录(指针.version)}`)
+      let 版本前缀 = decodeURIComponent(`${new URL(作用域).pathname}${版本目录(目标版本)}`)
       let 入口路径 = `${版本前缀}index.html`
       let 支持独立包数据导入 = false
 
@@ -149,20 +151,24 @@ export async function 导出独立运行程序(
       }
 
       let 实际包含数据库 = false
-      if (包含当前数据库 === true) {
-        let 槽 = await 存储.读数据库槽(指针.slotId)
+      let 目标槽id = 选项?.目标槽id ?? (指针 !== undefined && 指针.version === 目标版本 ? 指针.slotId : undefined)
+      if (包含当前数据库 === true && 目标槽id !== undefined) {
+        let 槽 = await 存储.读数据库槽(目标槽id)
         if (槽 !== undefined) {
+          if (槽.version !== 目标版本) {
+            return { 结果: '失败', 说明: `选中的数据存档版本 (${槽.version}) 与导出版本 (${目标版本}) 不一致` }
+          }
           let 数据库字节 = await 数据库.导出(槽.fileName)
           if (数据库字节.byteLength > 0) {
             if (支持独立包数据导入 === false) {
               return {
                 结果: '失败',
-                说明: `当前已安装版本 (${指针.version}) 不支持独立包数据库导入，请先升级业务版本或取消勾选“包含当前数据库”`,
+                说明: `版本 (${目标版本}) 不支持独立包数据库导入，请改用新版本或取消勾选“包含数据存档”`,
               }
             }
             let 摘要 = await 数据库.读取摘要(槽.fileName)
             if (摘要.完整性问题 !== undefined) {
-              return { 结果: '失败', 说明: `当前数据库完整性校验未通过 (${摘要.完整性问题})，无法打包进独立程序` }
+              return { 结果: '失败', 说明: `数据存档完整性校验未通过 (${摘要.完整性问题})，无法打包进独立程序` }
             }
             let 压缩库 = await 按需Gzip压缩(数据库字节)
             条目列表.push({
@@ -190,7 +196,7 @@ export async function 导出独立运行程序(
       })
 
       let 归档字节 = 构造独立归档字节(空壳字节, 条目列表)
-      let 文件名 = `${项目标识}-${指针.version}-${平台信息.平台}${平台信息.输出扩展名}`
+      let 文件名 = `${项目标识}-${目标版本}-${平台信息.平台}${平台信息.输出扩展名}`
       return {
         结果: '成功',
         文件名,

@@ -49,7 +49,7 @@ async function 构建业务应用(业务公共路径: string, 业务环境变量
         ),
       },
     },
-    'build:web:pure-frontend',
+    'build:web:pure-frontend:raw',
     { 环境文件: 纯前端生产环境文件 },
   )
 }

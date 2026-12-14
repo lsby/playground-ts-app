@@ -79,6 +79,10 @@ export function 报告网站发布错误(错误: unknown): void {
   if (错误 instanceof z.ZodError)
     console.error('网站发布配置或产物格式错误:', 错误.issues.map((项): string => 项.path.join('.')).join(', '))
   else if (错误 instanceof 网站发布错误) console.error(错误.message)
-  else console.error('网站发布失败，请检查配置、构建结果和网络。')
+  else
+    console.error(
+      '网站发布失败，请检查配置、构建结果和网络:',
+      错误 instanceof Error ? (错误.stack ?? 错误.message) : String(错误),
+    )
   process.exitCode = 1
 }

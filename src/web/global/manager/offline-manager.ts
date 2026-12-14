@@ -39,9 +39,12 @@ import { 启动运行锁协调, 读取校验日志id } from '../../offline/offli
 import { 启动运行日志收集 } from '../../offline/offline-runtime-log'
 import { 离线存储 } from '../../offline/offline-store'
 import { 持有版本操作锁, 版本操作被占用提示 } from '../../offline/offline-version-op'
+import { 导出独立运行程序, 探测默认平台, 独立平台列表, type 独立程序平台 } from '../../offline/shell/standalone-export'
 import { API管理器 } from './api-manager'
 
 export type { 离线事件表 } from '../../offline/offline-events'
+export { 探测默认平台, 独立平台列表 }
+export type { 独立程序平台 }
 
 export type 离线状态 =
   | { 启用: false }
@@ -306,6 +309,23 @@ export let 离线管理器 = {
     let 地址 = new URL(恢复页文件名, 作用域)
     地址.searchParams.set('rollback', 槽id)
     location.assign(地址)
+  },
+
+  /** 将当前已安装的离线版本打包为单文件独立运行程序 */
+  async 导出当前离线程序(
+    平台: 独立程序平台,
+    包含当前数据库: boolean,
+  ): Promise<{ 文件名: string; 内容: Blob; 包含数据库: boolean; 文件数: number }> {
+    if (获得启动器() === undefined) throw new Error('当前页面未被离线启动器控制')
+    let 作用域 = (await navigator.serviceWorker.ready).scope
+    let 结果 = await 导出独立运行程序(作用域, 平台, 包含当前数据库)
+    switch (结果.结果) {
+      case '成功':
+        return { 文件名: 结果.文件名, 内容: 结果.内容, 包含数据库: 结果.包含数据库, 文件数: 结果.文件数 }
+      case '被占用':
+      case '失败':
+        throw new Error(结果.说明)
+    }
   },
 
   /** 打开恢复页 (回退, 导出备份, 导入备份, 清理空间都可在其中操作). 地址参数不会触发任何操作 */

@@ -145,7 +145,13 @@ export async function 检查数据库文件存在(文件名: string): Promise<bo
     return true
   } catch (错误) {
     let 消息 = 错误 instanceof Error ? 错误.message : String(错误)
-    if (/cantopen|enoent|not exist|not found|no such file/iu.test(消息) === true) return false
+    // @subframe7536/sqlite-wasm 的 IDB VFS 在 readonly 打开不存在的库时, 底层会因 file 为 undefined 读取 .flags 报错
+    if (
+      /cantopen|enoent|not exist|not found|no such file|reading 'flags'|property "flags"|evaluating '[^']*flags'/iu.test(
+        消息,
+      ) === true
+    )
+      return false
     throw 错误
   }
 }
