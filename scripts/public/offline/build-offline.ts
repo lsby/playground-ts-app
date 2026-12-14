@@ -29,6 +29,7 @@ import { 由私钥推导公钥, 签名, 解析公钥列表, 验签 } from './sig
 
 export let 外壳源码入口 = 'src/web/offline/shell/*.html'
 export let 外壳构建目录 = path.join(网站项目根目录, 'dist/offline-shell')
+export let 独立壳构建目录 = path.join(网站项目根目录, 'dist/standalone-shells')
 export let 离线暂存目录 = path.join(网站项目根目录, 'dist/offline-stage')
 
 // 这些文件属于发布元数据, 不算外壳的一部分
@@ -184,14 +185,20 @@ export async function 组装离线产物(参数: {
   fs.mkdirSync(暂存目录, { recursive: true })
   // Node 24 的同步递归复制在 Windows 中文路径下可能直接终止进程, 使用异步文件操作保留正常的错误处理.
   await fs.promises.cp(外壳目录, 暂存目录, { recursive: true })
+  if (fs.existsSync(独立壳构建目录) === true) {
+    await fs.promises.cp(独立壳构建目录, path.join(暂存目录, 'standalone-shells'), { recursive: true })
+  }
   let 版本目录路径 = path.join(暂存目录, 版本目录(版本))
   if (fs.existsSync(版本目录路径) === true) throw new 网站发布错误('外壳产物与版本目录冲突')
   fs.mkdirSync(版本目录路径, { recursive: true })
   await fs.promises.cp(业务目录, 版本目录路径, { recursive: true })
 
-  // 外壳清单: 根目录下除 v/ 与发布元数据外的全部文件
+  // 外壳清单: 根目录下除 v/, standalone-shells/ 与发布元数据外的全部文件
   let 外壳文件 = 列出相对文件(暂存目录).filter(
-    (相对): boolean => 相对.startsWith('v/') === false && 非外壳文件.has(相对) === false,
+    (相对): boolean =>
+      相对.startsWith('v/') === false &&
+      相对.startsWith('standalone-shells/') === false &&
+      非外壳文件.has(相对) === false,
   )
   写入JSON(path.join(暂存目录, 外壳清单文件名), 外壳清单模式.parse({ schemaVersion: 1, files: 外壳文件 }))
   写入外壳指纹(暂存目录, 外壳文件)

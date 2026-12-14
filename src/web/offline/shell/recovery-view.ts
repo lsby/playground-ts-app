@@ -6,6 +6,7 @@ import { 离线存储 } from '../offline-store'
 import { 显示开发维护台预览 } from './maintenance-console'
 import { 创建维护分区 } from './recovery-maintenance-ui'
 import { 创建分区, 创建危险按钮, 创建按钮, 创建次要按钮, 创建段落, 创建表格 } from './shell-ui'
+import { 探测默认平台, 独立平台列表, 独立程序平台 } from './standalone-export'
 
 export type 恢复页操作集 = {
   返回动作: () => void
@@ -17,6 +18,7 @@ export type 恢复页操作集 = {
   导出槽: (槽: 槽条目) => void
   删除槽: (槽: 槽条目) => void
   选择备份文件: (文件: File) => void
+  导出独立程序: (平台: 独立程序平台, 包含数据库: boolean) => void
   申请持久存储: () => void
   一键清理: () => void
   维护运行操作: (名称: string, 任务: () => Promise<string | undefined>) => Promise<void>
@@ -103,6 +105,19 @@ export function 构建恢复页节点列表(
     },
   })
   let 当前槽 = 列表.槽.find((项) => 项.是当前 === true)
+  let 平台选择 = 创建元素('select', {
+    style: {
+      padding: '6px 10px',
+      borderRadius: 'var(--圆角-小)',
+      border: '1px solid var(--边框颜色)',
+      background: 'var(--背景颜色)',
+      color: 'var(--文字颜色)',
+    },
+    children: 独立平台列表.map((项) =>
+      创建元素('option', { value: 项.平台, textContent: 项.名称, selected: 项.平台 === 探测默认平台() }),
+    ),
+  })
+  let 携带数据库复选框 = 创建元素('input', { type: 'checkbox', checked: true })
   let 返回按钮 = 创建次要按钮('返回', 操作.返回动作)
   返回按钮.style.marginBottom = 'var(--间距-4)'
   return [
@@ -158,6 +173,23 @@ export function 构建恢复页节点列表(
         children: [
           创建按钮('导入备份文件', () => 文件选择.click()),
           ...(当前槽 === undefined ? [] : [创建次要按钮('导出当前数据备份', () => 操作.导出槽(当前槽))]),
+        ],
+      }),
+    ]),
+    创建分区('导出独立离线程序', [
+      创建段落('将当前已安装的程序版本打包为单个本地可执行程序，无需部署服务器即可离线双击运行。', true),
+      创建元素('div', {
+        style: { display: 'flex', gap: 'var(--间距-3)', alignItems: 'center', flexWrap: 'wrap' },
+        children: [
+          平台选择,
+          创建元素('label', {
+            style: { display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' },
+            children: [携带数据库复选框, 创建元素('span', { textContent: '包含当前数据库' })],
+          }),
+          创建按钮('导出独立运行程序', () => {
+            let 选定平台 = 独立平台列表.find((项) => 项.平台 === 平台选择.value)?.平台 ?? 'win-x64'
+            操作.导出独立程序(选定平台, 携带数据库复选框.checked)
+          }),
         ],
       }),
     ]),
@@ -238,6 +270,7 @@ export function 打开开发恢复页预览(存储: 离线存储, 作用域: str
       导出槽: 提示无效,
       删除槽: 提示无效,
       选择备份文件: 提示无效,
+      导出独立程序: 提示无效,
       申请持久存储: 提示无效,
       一键清理: 提示无效,
       维护运行操作: async (): Promise<void> => 提示无效(),

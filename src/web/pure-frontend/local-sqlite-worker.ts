@@ -7,9 +7,30 @@ import { createOnMessageCallback } from 'kysely-wasqlite-worker'
 import { z } from 'zod'
 import { 项目标识 } from '../../app/meta-info'
 import { 校验放行阶段 } from '../../model/offline-version/offline-version'
+import { 独立数据库路径 } from '../../model/offline-version/standalone-archive'
 import { 校验查询参数名 } from '../offline/offline-protocol'
 import { 离线存储 } from '../offline/offline-store'
 import { 持有校验资源锁 } from '../offline/offline-verify-lifecycle'
+import { 导入数据库文件, 读取槽摘要 } from '../offline/sqlite-slot-ops'
+
+async function 按需导入独立包数据库(文件名: string): Promise<void> {
+  if (self.name !== '') return
+  try {
+    await 读取槽摘要(文件名)
+    return
+  } catch {
+    // 本地尚无数据库文件, 继续探测同源是否存在独立导出包的预置数据库
+  }
+  try {
+    let 响应 = await fetch(new URL(独立数据库路径, self.location.origin).href, { cache: 'no-store' })
+    if (响应.ok === false) return
+    let 缓冲 = await 响应.arrayBuffer()
+    if (缓冲.byteLength === 0) return
+    await 导入数据库文件(文件名, new Uint8Array(缓冲))
+  } catch {
+    // 非独立导出包环境或未携带预置数据库时静默忽略, 交由后续流程创建空库
+  }
+}
 
 async function 持有数据库校验锁(文件名: string): Promise<void> {
   if (self.name === '') return
@@ -38,6 +59,7 @@ async function 持有数据库校验锁(文件名: string): Promise<void> {
 createOnMessageCallback(
   async ({ fileName, url }) => {
     await 持有数据库校验锁(fileName)
+    await 按需导入独立包数据库(fileName)
     let 数据库 = await initSQLiteCore(useIdbStorage(fileName, url === undefined ? {} : { url }))
     try {
       await run(数据库, 'PRAGMA foreign_keys = ON')

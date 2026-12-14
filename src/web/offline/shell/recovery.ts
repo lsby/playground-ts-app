@@ -24,6 +24,7 @@ import { 升级为最新版本, 彻底重置离线应用, 重置当前版本 } f
 import { 构建恢复页节点列表 } from './recovery-view'
 import { 运行回退 } from './rollback-flow'
 import { 下载文件, 创建按钮, 创建页面容器 } from './shell-ui'
+import { 导出独立运行程序, 独立程序平台 } from './standalone-export'
 
 // 外壳恢复页: 独立于任何业务版本, 业务版本坏了也能回退, 导出备份, 清理空间.
 // 恢复页本身不持有运行锁. 所有会改动版本和槽的操作都先拿版本操作锁
@@ -169,6 +170,28 @@ function 一键清理(): void {
   void 运行操作('一键清理', () => 执行删除计划('一键清理', 计划, true))
 }
 
+function 导出独立程序(平台: 独立程序平台, 包含数据库: boolean): void {
+  void 运行操作('导出独立运行程序', async (): Promise<string> => {
+    let 结果 = await 导出独立运行程序(作用域, 平台, 包含数据库)
+    switch (结果.结果) {
+      case '成功': {
+        下载文件(结果.内容, 结果.文件名)
+        await 记录维护操作(
+          存储,
+          '导出独立程序',
+          `平台 ${平台}, 包含数据库: ${结果.包含数据库 ? '是' : '否'}, 文件数: ${结果.文件数} -> ${结果.文件名}`,
+          true,
+        )
+        let 提示后缀 = 平台 === 'win-x64' ? '' : '（Linux/macOS 下载后需执行 chmod +x 赋予运行权限）'
+        return `已导出 ${结果.文件名} (${格式化文件大小(结果.内容.size)})${提示后缀}`
+      }
+      case '被占用':
+      case '失败':
+        throw 失败结果转错误(结果)
+    }
+  })
+}
+
 function 导出槽(槽: 槽条目): void {
   void 运行操作('导出备份', async (): Promise<string> => {
     let 结果 = await 导出备份(槽.槽.id)
@@ -263,6 +286,7 @@ async function 渲染(): Promise<void> {
       导出槽,
       删除槽,
       选择备份文件,
+      导出独立程序,
       申请持久存储,
       一键清理,
       维护运行操作: 运行操作,
