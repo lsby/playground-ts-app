@@ -17,8 +17,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+
 jobs:
   check:
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') && github.event_name != 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,12 +37,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run check:all
 
-  build:
-    needs: check
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+  release-web:
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: publish-oss
+      cancel-in-progress: false
     outputs:
-      oss: ${{ steps.config.outputs.oss }}
       pages: ${{ steps.config.outputs.pages }}
     steps:
       - uses: actions/checkout@v4
@@ -53,13 +59,9 @@ jobs:
         env:
           INPUT_TARGET: ${{ inputs.target }}
         run: npm run task -- build:web:publish
-      - name: Save OSS website
+      - name: Publish OSS website
         if: steps.config.outputs.oss == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: website-oss
-          path: dist/web-publish/oss
-          if-no-files-found: error
+        run: npm run task -- public:web:oss -- --upload-only --yes
       - name: Save GitHub Pages website
         if: steps.config.outputs.pages == 'true'
         uses: actions/upload-pages-artifact@v3
@@ -69,31 +71,9 @@ jobs:
         if: always()
         run: rm -f -- .project-config.key
 
-  publish-oss:
-    needs: build
-    if: needs.build.outputs.oss == 'true'
-    runs-on: ubuntu-latest
-    concurrency:
-      group: publish-oss
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-web-publish
-        with:
-          config-key: ${{ secrets.PROJECT_CONFIG_KEY_FILE }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: website-oss
-          path: dist/web-publish/oss
-      - name: Publish existing OSS website
-        run: npm run task -- public:web:oss -- --upload-only --yes
-      - name: Remove project configuration key
-        if: always()
-        run: rm -f -- .project-config.key
-
   publish-pages:
-    needs: build
-    if: needs.build.outputs.pages == 'true'
+    needs: release-web
+    if: needs.release-web.outputs.pages == 'true'
     runs-on: ubuntu-latest
     permissions:
       pages: write
