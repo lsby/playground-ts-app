@@ -10,7 +10,11 @@ import {
   需要重建标签按钮,
 } from './tabs-common'
 
-export type 纵向tab配置 = { 路由键?: string | undefined }
+export type 纵向tab配置 = {
+  路由键?: string | undefined
+  侧栏宽度?: string | undefined
+  侧栏内边距?: string | undefined
+}
 export type tabVertical发出事件类型 = { 切换: { 当前索引: number } }
 type 监听事件类型 = {}
 
@@ -80,6 +84,8 @@ export class 纵向tab组件 extends 组件基类<tabVertical发出事件类型,
     let style = this.获得宿主样式()
     style.display = 'flex'
     style.flexDirection = 'row'
+    style.flex = '1'
+    style.minHeight = '0'
     style.width = '100%'
     style.height = '100%'
 
@@ -127,8 +133,8 @@ export class 纵向tab组件 extends 组件基类<tabVertical发出事件类型,
     this.标签头容器.style.flexDirection = 'column'
     this.标签头容器.style.borderRight = '1px solid var(--边框颜色)'
     this.标签头容器.style.gap = '12px'
-    this.标签头容器.style.padding = '1.8em 1.2em'
-    this.标签头容器.style.width = '240px'
+    this.标签头容器.style.padding = this.配置.侧栏内边距 ?? '1.8em 1.2em'
+    this.标签头容器.style.width = this.配置.侧栏宽度 ?? '240px'
     this.标签头容器.style.background = 'var(--tab-头部竖向背景)'
     this.标签头容器.style.backdropFilter = 'blur(10px)'
     this.标签头容器.style.flexShrink = '0'
@@ -141,9 +147,20 @@ export class 纵向tab组件 extends 组件基类<tabVertical发出事件类型,
     this.插槽容器.style.flex = '1'
     this.插槽容器.style.display = 'flex'
     this.插槽容器.style.flexDirection = 'column'
+    this.插槽容器.style.minHeight = '0'
     this.插槽容器.style.overflow = 'hidden'
 
-    let 插槽: HTMLSlotElement = 创建元素('slot')
+    let 插槽: HTMLSlotElement = 创建元素('slot', {
+      style: {
+        display: 'grid',
+        gridTemplateRows: 'minmax(0, 1fr)',
+        gridTemplateColumns: 'minmax(0, 1fr)',
+        flex: '1',
+        minHeight: '0',
+        width: '100%',
+        height: '100%',
+      },
+    })
     this.插槽容器.replaceChildren(插槽)
 
     // 移动端遮罩层
