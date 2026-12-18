@@ -81,7 +81,12 @@ function 计算变更(
     }
   }
   let 删除 = 云端对象
-    .filter((对象) => 对象.name.endsWith('/') === false && 本次文件键.has(对象.name) === false)
+    .filter(
+      (对象) =>
+        对象.name.endsWith('/') === false &&
+        对象.name !== `${云端目标目录}.nexa-static-owner.json` &&
+        本次文件键.has(对象.name) === false,
+    )
     .map((对象) => 对象.name)
   return { 上传, 删除 }
 }
@@ -117,7 +122,8 @@ async function 执行删除(客户端: OSS, 删除列表: string[]): Promise<voi
 }
 
 async function 执行同步(): Promise<void> {
-  let 目标 = 获取平台配置('oss', 读取网站配置())
+  let 网站配置 = 读取网站配置()
+  let 目标 = 获取平台配置('oss', 网站配置)
   本地同步目录 = 目标.产物目录
   let 参数 = 校验发布参数()
   if (目标.启用 === false) throw new 网站发布错误('OSS 网站发布未启用')
@@ -183,7 +189,10 @@ async function 执行同步(): Promise<void> {
   let 资源任务 = 变更.上传.filter((项): boolean => path.extname(项.本地绝对路径).toLowerCase() !== '.html')
   await 执行上传(客户端, 资源任务)
   await 执行上传(客户端, 页面任务)
-  if (参数.删除 === true) await 执行删除(客户端, 变更.删除)
+  if (参数.删除 === true) {
+    if (网站配置.ENABLE_OFFLINE === true) await 执行删除(客户端, 变更.删除)
+    else console.log('未启用离线模式，保留 OSS 历史文件以避免旧页面缓存引用的资源失效，已跳过删除。')
+  }
   console.log('阿里云 OSS 同步完成。')
 }
 

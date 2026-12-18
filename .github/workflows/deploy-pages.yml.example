@@ -63,7 +63,7 @@ jobs:
         run: npm run task -- build:web:publish
       - name: Publish OSS website
         if: steps.config.outputs.oss == 'true'
-        run: npm run task -- public:web:oss -- --upload-only --yes
+        run: npm run task -- public:web:oss -- --upload-only --delete --yes
       - name: Save GitHub Pages website
         if: steps.config.outputs.pages == 'true'
         uses: actions/upload-pages-artifact@v3
